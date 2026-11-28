@@ -23,10 +23,38 @@ import '../main.dart';
 import '../models/design_project.dart';
 import '../storage/local_project_store.dart';
 import 'image_crop_sheet.dart';
+import 'add_panel.dart';
+import 'adjust_panel.dart';
+import 'ai_tools_sheet.dart';
+import 'batch_edit.dart';
+import 'bg_finish.dart';
+import 'bg_remover_flow.dart';
+import 'collage_screen.dart';
+import 'compare_overlay.dart';
+import 'context_toolbar.dart';
+import 'create_chooser.dart';
 import 'docs_tools_screen.dart';
+import 'draw_panel.dart';
+import 'edit_stack.dart';
+import 'effects_panel.dart';
+import 'enhance_panel.dart';
+import 'flag_store.dart';
+import 'font_picker.dart';
+import 'home_polish.dart';
 import 'home_screen.dart';
+import 'motion.dart';
 import 'new_project_sheet.dart';
+import 'object_eraser_screen.dart';
+import 'onboarding_screen.dart';
+import 'paywall_screen.dart';
 import 'pdf_import.dart';
+import 'roman_urdu.dart';
+import 'selective_edits.dart';
+import 'settings_screen.dart';
+import 'share_card.dart';
+import 'styles_panel.dart';
+import 'template_data.dart';
+import 'template_detail_screen.dart';
 import 'templates_screen.dart';
 
 class _JpgEncodeRequest {
@@ -71,14 +99,6 @@ class _StudioScreenState extends State<StudioScreen>
   Color get _scannerTealBorder => _isDark
       ? const Color(0xFF2DD4BF).withOpacity(0.36)
       : const Color(0xFF99F6E4);
-  Color get _shareSky =>
-      _isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
-  Color get _shareSkyBg => _isDark
-      ? const Color(0xFF0284C7).withOpacity(0.18)
-      : const Color(0xFFE0F2FE);
-  Color get _shareSkyBorder => _isDark
-      ? const Color(0xFF38BDF8).withOpacity(0.36)
-      : const Color(0xFFBAE6FD);
   static const MethodChannel _mediaChannel =
       MethodChannel('com.qalam.studio/media');
 
@@ -117,8 +137,10 @@ class _StudioScreenState extends State<StudioScreen>
   late DesignProject _project;
   int _pageIndex = 0;
   String? _selectedLayerId;
-  int _navIndex = 0; // Grade 1: 0=Home, 1=Templates, 2=Create (action),
-  // 3=Projects, 4=More (Docs Tools hub). Create never becomes selected.
+  int _navIndex = 0; // Grade 1: 0=Home, 1=Projects, 2=Create (action),
+  // 3=Templates, 4=More (Docs Tools hub). Create never becomes selected.
+  // Nav index -> IndexedStack child (nav 2 is an action, never selected).
+  static const _navToStack = <int>[1, 3, 1, 2, 4];
   // Docs Tools sub-view inside the More tab: null = hub grid,
   // 'fill' | 'sign' | 'docs' = the relocated Fill / Sign & Seal / Docs
   // views (features unchanged, only their entry point moved).
@@ -150,6 +172,28 @@ class _StudioScreenState extends State<StudioScreen>
   double _launchSplashOpacity = 1.0;
   final List<(int, String)> _undoStack = [];
   final List<(int, String)> _redoStack = [];
+
+  // --- Mockup (v3/v4) integration state — session-only, nothing here is
+  // persisted into the project file (`.qalamix.json` schema untouched). ---
+  DateTime? _lastSavedAt;
+  final Set<String> _selectedProjectIds = <String>{};
+  bool _projectSelectMode = false;
+  FilterSettings? _copiedFilters;
+  StylePreset? _pendingStylePreset;
+  final List<EditStep> _editSteps = <EditStep>[];
+  final List<EditStep> _redoSteps = <EditStep>[];
+  String _exportFormat = 'png';
+  int _exportJpgQuality = 85;
+  bool _isMeasuringCache = false;
+  int _cacheSizeBytes = 0;
+  BackgroundFinish _bgFinish =
+      const BackgroundFinish(background: BackgroundChoice.transparent);
+  List<SelectivePoint> _selectiveMaskPoints = <SelectivePoint>[];
+  File? _compareOriginalFile;
+  bool _compareActive = false;
+  bool _isBatchRunning = false;
+  int _batchDone = 0;
+  int _batchTotal = 0;
   final List<_CustomInstalledFont> _customFonts = [];
   List<_FontCatalogEntry> _googleDirectoryFonts = [];
   bool _loadingGoogleDirectory = false;
@@ -212,20 +256,20 @@ class _StudioScreenState extends State<StudioScreen>
   double _applyAllRemoveWhite = 35.0;
 
   bool get _isDark => Theme.of(context).brightness == Brightness.dark;
-  Color get _cardBg => _isDark ? const Color(0xFF1E222B) : Colors.white;
-  Color get _panelBg => _isDark ? const Color(0xFF1E222B) : Colors.white;
+  Color get _cardBg => _isDark ? const Color(0xFF1C1917) : Colors.white;
+  Color get _panelBg => _isDark ? const Color(0xFF1C1917) : Colors.white;
   Color get _inputBg =>
-      _isDark ? const Color(0xFF12141A) : const Color(0xFFFAF8F4);
+      _isDark ? const Color(0xFF0C0A09) : const Color(0xFFFAF8F4);
   Color get _chipBg =>
-      _isDark ? const Color(0xFF262B36) : const Color(0xFFF3F0E9);
+      _isDark ? const Color(0xFF292524) : const Color(0xFFF3F0E9);
   Color get _borderColor =>
-      _isDark ? const Color(0xFF2C313C) : const Color(0xFFE7E2D8);
+      _isDark ? const Color(0xFF44403C) : const Color(0xFFE7E2D8);
   Color get _textColor =>
-      _isDark ? const Color(0xFFF8FAFC) : const Color(0xFF1C1917);
+      _isDark ? const Color(0xFFFAFAF9) : const Color(0xFF1C1917);
   Color get _subColor =>
-      _isDark ? const Color(0xFF94A3B8) : const Color(0xFF57534E);
+      _isDark ? const Color(0xFFD6D3D1) : const Color(0xFF57534E);
   Color get _mutedColor =>
-      _isDark ? const Color(0xFF64748B) : const Color(0xFF78716C);
+      _isDark ? const Color(0xFFA8A29E) : const Color(0xFF78716C);
   Color get _accentText =>
       _isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
 
@@ -237,8 +281,17 @@ class _StudioScreenState extends State<StudioScreen>
     _loadSavedProjects();
     _loadSignSealDraft();
     _loadInstalledCustomFonts();
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _checkQuickTourOnFirstLaunch());
+    _loadExportDefaults();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Template-first onboarding (mockup screen ㉔) is the first-launch
+      // experience now. The Quick Guide auto-show stays killed — the
+      // guide itself is still reachable from More > Help.
+      if (!mounted) return;
+      unawaited(OnboardingFlow.showIfNeeded(
+        context,
+        onPick: _handleOnboardingPick,
+      ));
+    });
     Future<void>.delayed(const Duration(milliseconds: 1400), () {
       if (!mounted) return;
       setState(() => _launchSplashOpacity = 0.0);
@@ -458,16 +511,43 @@ class _StudioScreenState extends State<StudioScreen>
     }
   }
 
-  Future<void> _checkQuickTourOnFirstLaunch() async {
-    try {
-      final docsDir = await getApplicationDocumentsDirectory();
-      final flag = File(p.join(docsDir.path, 'qalamix_tour_seen_v1.flag'));
-      if (!flag.existsSync()) {
-        // Show the guide first, then mark it seen so it only appears once.
-        if (mounted) _showQuickTourSheet();
-        await flag.writeAsString('1');
-      }
-    } catch (_) {}
+  /// Loads the saved export defaults (Settings screen) from the same
+  /// flag-file mechanism as the theme flags. Defaults: PNG, quality 85.
+  Future<void> _loadExportDefaults() async {
+    final raw = await QalamixFlagStore.read('qalamix_export_defaults.txt');
+    if (raw == null || raw.isEmpty) return;
+    final parts = raw.split('|');
+    if (parts.length != 2) return;
+    final quality = int.tryParse(parts[1]);
+    if (!mounted) return;
+    setState(() {
+      _exportFormat = parts[0] == 'jpg' ? 'jpg' : 'png';
+      if (quality != null) _exportJpgQuality = quality.clamp(10, 100);
+    });
+  }
+
+  /// First-launch onboarding pick (mockup screen ㉔): opens the matching
+  /// flow. Skipped → nothing.
+  void _handleOnboardingPick(OnboardingPick pick) {
+    switch (pick) {
+      case OnboardingPick.photoEdit:
+        unawaited(_openPhotoWithAiTool(removeBackground: false));
+        break;
+      case OnboardingPick.eidPost:
+        unawaited(_useTemplate('eid-post'));
+        break;
+      case OnboardingPick.whatsappStatus:
+        unawaited(_createBlankProject(1080, 1920, 'WhatsApp Status'));
+        break;
+      case OnboardingPick.birthdayCard:
+        unawaited(_useTemplate('birthday-card'));
+        break;
+      case OnboardingPick.blankCanvas:
+        _createNewProject();
+        break;
+      case OnboardingPick.skipped:
+        break;
+    }
   }
 
   void _showQuickTourSheet() {
@@ -937,23 +1017,16 @@ class _StudioScreenState extends State<StudioScreen>
     } catch (_) {}
   }
 
-  String _formatUpdatedTime(int ms) {
-    if (ms <= 0) return 'Updated recently';
+  /// Short relative day for project meta ("Today", "Yesterday",
+  /// "25 Nov").
+  String _relativeDay(int ms) {
+    if (ms <= 0) return 'Recently';
     final dt = DateTime.fromMillisecondsSinceEpoch(ms);
     final now = DateTime.now();
-    final diff = now.difference(dt);
-    if (diff.inSeconds < 60) return 'Updated just now';
-    if (diff.inMinutes < 60) return 'Updated ${diff.inMinutes}m ago';
-    final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
-    final min = dt.minute.toString().padLeft(2, '0');
-    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
-    final timeStr = '$hour12:$min $ampm';
     final today = DateTime(now.year, now.month, now.day);
-    final dtDay = DateTime(dt.year, dt.month, dt.day);
-    if (dtDay == today) return 'Updated Today · $timeStr';
-    if (dtDay == today.subtract(const Duration(days: 1))) {
-      return 'Updated Yesterday · $timeStr';
-    }
+    final day = DateTime(dt.year, dt.month, dt.day);
+    if (day == today) return 'Today';
+    if (day == today.subtract(const Duration(days: 1))) return 'Yesterday';
     const months = [
       'Jan',
       'Feb',
@@ -968,7 +1041,7 @@ class _StudioScreenState extends State<StudioScreen>
       'Nov',
       'Dec',
     ];
-    return 'Updated ${months[dt.month - 1]} ${dt.day} · $timeStr';
+    return '${dt.day} ${months[dt.month - 1]}';
   }
 
   Future<void> _confirmDeleteProject(DesignProject proj) async {
@@ -1012,8 +1085,7 @@ class _StudioScreenState extends State<StudioScreen>
     if (deletingCurrent && mounted) {
       setState(() {
         _selectedLayerId = null;
-        _undoStack.clear();
-        _redoStack.clear();
+        _clearUndoHistory();
       });
     }
   }
@@ -1179,10 +1251,29 @@ class _StudioScreenState extends State<StudioScreen>
     });
   }
 
-  void _pushUndoSnapshot() {
+  /// Pushes a canvas undo snapshot and records the matching edit-stack
+  /// step (same order, same cap) so Versions can reopen any step.
+  /// [label] is the human-readable step name; defaults to 'Edit'.
+  void _pushUndoSnapshot({String? label}) {
     _undoStack.add((_pageIndex, _project.encode()));
     if (_undoStack.length > 25) _undoStack.removeAt(0);
     _redoStack.clear();
+    _redoSteps.clear();
+    _editSteps.add(EditStep(
+      id: 'es_${DateTime.now().microsecondsSinceEpoch}',
+      name: label ?? 'Edit',
+      createdAt: DateTime.now(),
+    ));
+    if (_editSteps.length > 25) _editSteps.removeAt(0);
+  }
+
+  /// Clears undo/redo history AND the session edit stack together, so
+  /// the two never drift apart. Use wherever a new project is loaded.
+  void _clearUndoHistory() {
+    _undoStack.clear();
+    _redoStack.clear();
+    _editSteps.clear();
+    _redoSteps.clear();
   }
 
   void _restoreEncodedSnapshot((int, String) snap) {
@@ -1236,6 +1327,7 @@ class _StudioScreenState extends State<StudioScreen>
   void _undoCanvas() {
     if (_undoStack.isEmpty) return;
     _redoStack.add((_pageIndex, _project.encode()));
+    if (_editSteps.isNotEmpty) _redoSteps.add(_editSteps.removeLast());
     final prev = _undoStack.removeLast();
     _restoreEncodedSnapshot(prev);
   }
@@ -1243,6 +1335,7 @@ class _StudioScreenState extends State<StudioScreen>
   void _redoCanvas() {
     if (_redoStack.isEmpty) return;
     _undoStack.add((_pageIndex, _project.encode()));
+    if (_redoSteps.isNotEmpty) _editSteps.add(_redoSteps.removeLast());
     final next = _redoStack.removeLast();
     _restoreEncodedSnapshot(next);
   }
@@ -1351,102 +1444,9 @@ class _StudioScreenState extends State<StudioScreen>
     }
   }
 
-  Widget _buildModernThemeToggle() {
-    // 3-way theme picker: Light / Dark / System (follows the device).
-    // main.dart already persists 'system' via saveAppThemeMode and resolves
-    // it with MediaQuery, so the toggle only has to set the value.
-    const modes = <(ThemeMode, IconData, String)>[
-      (ThemeMode.light, Icons.light_mode_rounded, 'Light mode'),
-      (ThemeMode.dark, Icons.dark_mode_rounded, 'Dark mode'),
-      (ThemeMode.system, Icons.settings_brightness_rounded, 'System theme'),
-    ];
-    return ValueListenableBuilder<ThemeMode>(
-      valueListenable: appThemeMode,
-      builder: (context, current, _) {
-        return Container(
-          height: 40,
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: _isDark ? const Color(0xFF262B36) : const Color(0xFFF3F0E9),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: _borderColor),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final (mode, icon, label) in modes)
-                Tooltip(
-                  message: label,
-                  child: InkWell(
-                    onTap: () {
-                      if (appThemeMode.value == mode) return;
-                      appThemeMode.value = mode;
-                      unawaited(saveAppThemeMode(mode));
-                    },
-                    borderRadius: BorderRadius.circular(14),
-                    child: Container(
-                      width: 36,
-                      height: 32,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: current == mode ? _amber : Colors.transparent,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Icon(
-                        icon,
-                        size: 14,
-                        color: current == mode
-                            ? const Color(0xFF1C1917)
-                            : _subColor,
-                      ),
-                    ),
-                  ),
-                ),
-              // Grade 1: true-black toggle — pure #000000 dark variant.
-              // Turning it on also switches Light mode to Dark (it only
-              // has an effect in dark mode).
-              ValueListenableBuilder<bool>(
-                valueListenable: appTrueBlackMode,
-                builder: (context, trueBlack, _) {
-                  return Tooltip(
-                    message: 'True black',
-                    child: InkWell(
-                      onTap: () {
-                        final next = !trueBlack;
-                        appTrueBlackMode.value = next;
-                        unawaited(saveAppTrueBlackMode(next));
-                        if (next && appThemeMode.value == ThemeMode.light) {
-                          appThemeMode.value = ThemeMode.dark;
-                          unawaited(saveAppThemeMode(ThemeMode.dark));
-                        }
-                      },
-                      borderRadius: BorderRadius.circular(14),
-                      child: Container(
-                        width: 36,
-                        height: 32,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: trueBlack ? _amber : Colors.transparent,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Icon(
-                          Icons.contrast,
-                          size: 14,
-                          color: trueBlack
-                              ? const Color(0xFF1C1917)
-                              : _subColor,
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
+  // Grade 1: the theme pill used to live in the hub AppBar. It now
+  // lives in More > App > Theme (see QalamixDocsToolsScreen); the
+  // true-black switch moved there with it.
 
   Future<void> _renameProjectDialog(DesignProject proj) async {
     final ctrl = TextEditingController(text: proj.name);
@@ -1490,7 +1490,10 @@ class _StudioScreenState extends State<StudioScreen>
       await LocalProjectStore.instance.saveProject(_project);
       final list = await LocalProjectStore.instance.loadAllProjects();
       if (!mounted) return;
-      setState(() => _projects = list);
+      setState(() {
+        _projects = list;
+        _lastSavedAt = DateTime.now();
+      });
       unawaited(_generateAndCacheProjectThumb(_project));
     }
 
@@ -1812,18 +1815,37 @@ class _StudioScreenState extends State<StudioScreen>
         savedLocation != null &&
         tmpPathForShare != null &&
         mounted) {
+      // Soft paywall trigger: only fires after the 2nd export ever.
+      unawaited(PaywallTriggers.showAfterExport(
+        context,
+        onChoosePlan: _onChoosePlan,
+      ));
+      final hasPhoto =
+          _page.layers.any((l) => l.type == LayerType.image);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Saved to Gallery: $savedLocation'),
           duration: const Duration(seconds: 3),
           action: SnackBarAction(
-            label: 'Share',
+            label: hasPhoto ? 'Share card' : 'Share',
             textColor: _amber,
-            onPressed: () => Share.shareXFiles([XFile(tmpPathForShare!)],
-                text: _project.name),
+            onPressed: () {
+              if (hasPhoto) {
+                _showBeforeAfterShareCard(tmpPathForShare!);
+              } else {
+                Share.shareXFiles([XFile(tmpPathForShare!)],
+                    text: _project.name);
+              }
+            },
           ),
         ),
       );
+    }
+    if (shareOnly && tmpPathForShare != null && mounted) {
+      unawaited(PaywallTriggers.showAfterExport(
+        context,
+        onChoosePlan: _onChoosePlan,
+      ));
     }
   }
 
@@ -1976,6 +1998,22 @@ class _StudioScreenState extends State<StudioScreen>
                     Text(
                       'Estimated file size: approx. ${_exportSizeEstimate(format, scale, jpgQuality)}',
                       style: TextStyle(fontSize: 12, color: _subColor),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Icon(Icons.verified_outlined,
+                            size: 14, color: _accentText),
+                        const SizedBox(width: 4),
+                        Text(
+                          'No watermark — free',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: _accentText,
+                          ),
+                        ),
+                      ],
                     ),
                     if (format == 'jpg') ...[
                       const SizedBox(height: 14),
@@ -2247,6 +2285,12 @@ class _StudioScreenState extends State<StudioScreen>
   void _addTextLayer() {
     final lightBg = _page.backgroundColor.alpha == 0 ||
         _page.backgroundColor.computeLuminance() > 0.45;
+    // A style picked on a template detail screen applies to the first
+    // text added afterwards: its accent colour. The heading font is
+    // only applied when the layer text has no Urdu script, because
+    // Latin display fonts cannot render Nastaliq text.
+    final pendingStyle = _pendingStylePreset;
+    _pendingStylePreset = null;
     final layer = DesignLayer(
       id: 'txt_${DateTime.now().microsecondsSinceEpoch}',
       name: 'Urdu / English Text',
@@ -2260,10 +2304,11 @@ class _StudioScreenState extends State<StudioScreen>
       fontFamily: 'NotoNastaliqUrdu',
       fontSize: 44,
       lineHeight: 2.3,
-      textColor: lightBg ? const Color(0xFF0F172A) : const Color(0xFFFFFFFF),
+      textColor: pendingStyle?.accent ??
+          (lightBg ? const Color(0xFF0F172A) : const Color(0xFFFFFFFF)),
     );
     _clampLayerInPage(layer);
-    _pushUndoSnapshot();
+    _pushUndoSnapshot(label: 'Add text');
     setState(() {
       _page.layers.add(layer);
       _selectedLayerId = layer.id;
@@ -2474,7 +2519,7 @@ class _StudioScreenState extends State<StudioScreen>
   void _duplicateSelectedLayer() {
     final l = _activeLayer;
     if (l == null) return;
-    _pushUndoSnapshot();
+    _pushUndoSnapshot(label: 'Duplicate layer');
     final copy =
         l.cloneWithNewId('dup_${DateTime.now().microsecondsSinceEpoch}');
     _clampLayerInPage(copy);
@@ -2529,7 +2574,7 @@ class _StudioScreenState extends State<StudioScreen>
     final l = _activeLayer;
     if (l == null || l.isCanvasBackground) return;
     if (!await _confirmDeleteLayer(l)) return;
-    _pushUndoSnapshot();
+    _pushUndoSnapshot(label: 'Delete layer');
     setState(() {
       _page.layers.removeWhere((x) => x.id == l.id);
       _selectedLayerId = null;
@@ -2667,8 +2712,13 @@ class _StudioScreenState extends State<StudioScreen>
     );
     await File(outPath).writeAsBytes(result.pngBytes!);
     if (!mounted || seq != _bgRemovalSeq) return;
-    if (takeUndoSnapshot) _pushUndoSnapshot();
-    setState(() => layer.backgroundRemovedPath = outPath);
+    if (takeUndoSnapshot) _pushUndoSnapshot(label: 'Remove background');
+    setState(() {
+      layer.backgroundRemovedPath = outPath;
+      // Hold-to-compare: the pre-removal photo is the "original".
+      _compareOriginalFile = File(srcPath);
+      _compareActive = true;
+    });
     await _saveCurrentProject(showToast: false);
     if (!silent && mounted) {
       _showSaveHud(
@@ -2704,8 +2754,13 @@ class _StudioScreenState extends State<StudioScreen>
       await File(outPath).writeAsBytes(pngBytes);
       if (!mounted || seq != _enhanceSeq) return;
       final hadBgRemoval = layer.backgroundRemovedPath != null;
-      _pushUndoSnapshot();
-      setState(() => layer.enhancedPath = outPath);
+      _pushUndoSnapshot(label: 'Enhance');
+      setState(() {
+        layer.enhancedPath = outPath;
+        // Hold-to-compare: the un-enhanced photo is the "original".
+        _compareOriginalFile = File(srcPath);
+        _compareActive = true;
+      });
       await _saveCurrentProject(showToast: false);
       if (hadBgRemoval) {
         await _applyBackgroundRemoval(
@@ -2742,8 +2797,7 @@ class _StudioScreenState extends State<StudioScreen>
       _inspectorTab = 0;
       _sheetExpanded = false;
       _sheetTall = false;
-      _undoStack.clear();
-      _redoStack.clear();
+      _clearUndoHistory();
       _studioEntrySnapshot = (0, imported.encode());
       _inStudio = true;
     });
@@ -2876,9 +2930,9 @@ class _StudioScreenState extends State<StudioScreen>
 
     const hubTitles = [
       'Home',
-      'Templates',
-      'Create',
       'Projects',
+      'Create',
+      'Templates',
       'Docs Tools'
     ];
     // Subtitle for the More tab: the open Docs Tool, or the hub name.
@@ -2902,249 +2956,50 @@ class _StudioScreenState extends State<StudioScreen>
       child: Stack(
         children: [
           Scaffold(
-            appBar: AppBar(
-              toolbarHeight: 56,
-              automaticallyImplyLeading: false,
-              leadingWidth: (_inStudio || _docsTool != null) ? 48 : null,
-              leading: _inStudio
-                  ? IconButton(
-                      tooltip: 'Back to Home',
-                      icon: const Icon(Icons.arrow_back_rounded, size: 22),
-                      onPressed: _confirmExitStudio,
-                    )
-                  : _docsTool != null
-                      ? IconButton(
+            // Grade 1: hub tabs have no global AppBar — each screen
+            // renders its own mockup top bar (Home: logo + bell +
+            // avatar, Projects: "My Projects" + ＋, Templates:
+            // "Templates", More: "More" + avatar). The AppBar stays
+            // for the Studio (mockup editor top bar) and for open Docs
+            // Tool sub-views (back button only — those views have no
+            // header of their own).
+            appBar: _inStudio
+                ? _buildStudioAppBar()
+                : _docsTool != null
+                    ? AppBar(
+                        toolbarHeight: 56,
+                        automaticallyImplyLeading: false,
+                        leading: IconButton(
                           tooltip: 'Back to Docs Tools',
-                          icon:
-                              const Icon(Icons.arrow_back_rounded, size: 22),
-                          onPressed: () => setState(() => _docsTool = null),
-                        )
-                      : null,
-              titleSpacing: _inStudio ? 4 : 12,
-              bottom: PreferredSize(
-                preferredSize: const Size.fromHeight(1),
-                child: Container(height: 1, color: _borderColor),
-              ),
-              title: _inStudio
-                  ? InkWell(
-                      onTap: () => _renameProjectDialog(_project),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  _project.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Icon(Icons.edit_outlined,
-                                  size: 13, color: _mutedColor),
-                            ],
-                          ),
-                          Text(
-                            '${_page.title} · ${_page.width.round()}×${_page.height.round()}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: _subColor),
-                          ),
-                        ],
-                      ),
-                    )
-                  : Row(
-                      children: [
-                        Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: _isDark
-                                ? const Color(0xFF16191E)
-                                : Colors.white,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: _borderColor),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: Image.asset(
-                            _isDark
-                                ? 'assets/images/qalamix_logo_dark.png'
-                                : 'assets/images/qalamix_logo.jpg',
-                            fit: BoxFit.contain,
-                            filterQuality: FilterQuality.high,
-                            isAntiAlias: true,
-                          ),
+                          icon: const Icon(
+                              Icons.arrow_back_rounded, size: 22),
+                          onPressed: () =>
+                              setState(() => _docsTool = null),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Text(
-                                'Qalamix',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    fontSize: 15, fontWeight: FontWeight.w800),
-                              ),
-                              Text(
-                                hubSubtitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style:
-                                    TextStyle(fontSize: 12, color: _subColor),
-                              ),
-                            ],
-                          ),
+                        title: Text(
+                          hubSubtitle,
+                          style: const TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w700),
                         ),
-                      ],
-                    ),
-              actions: [
-                Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: _buildModernThemeToggle(),
-                ),
-                if (_inStudio) ...[
-                  IconButton(
-                    tooltip: 'Save Offline',
-                    icon: const Icon(Icons.save_outlined, size: 20),
-                    onPressed: _saveCurrentProject,
-                  ),
-                  PopupMenuButton<String>(
-                    tooltip: 'Studio Tools',
-                    icon: const Icon(Icons.more_vert_rounded, size: 21),
-                    onSelected: (val) {
-                      if (val == 'fonts') _openFontsLibrarySheet();
-                      if (val == 'scanner') _openDocumentScannerSheet();
-                      if (val == 'guides')
-                        setState(() => _showGuides = !_showGuides);
-                      if (val == 'guide') _showQuickTourSheet();
-                    },
-                    itemBuilder: (ctx) => [
-                      const PopupMenuItem(
-                        value: 'fonts',
-                        child: ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(Icons.font_download_outlined, size: 20),
-                          title: Text('Fonts Library'),
+                        bottom: PreferredSize(
+                          preferredSize: const Size.fromHeight(1),
+                          child: Container(height: 1, color: _borderColor),
                         ),
-                      ),
-                      const PopupMenuItem(
-                        value: 'scanner',
-                        child: ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading:
-                              Icon(Icons.document_scanner_outlined, size: 20),
-                          title: Text('Document Scanner'),
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'guides',
-                        child: ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(
-                              _showGuides
-                                  ? Icons.grid_on_rounded
-                                  : Icons.grid_off_rounded,
-                              size: 20),
-                          title: Text(_showGuides
-                              ? 'Hide Margin Guides'
-                              : 'Show Margin Guides'),
-                        ),
-                      ),
-                      const PopupMenuItem(
-                        value: 'guide',
-                        child: ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(Icons.help_outline_rounded, size: 20),
-                          title: Text('Quick Guide & Help'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(right: 10, left: 2),
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _inkPrimary,
-                        foregroundColor: _onInkPrimary,
-                        minimumSize: const Size(0, 40),
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14)),
-                      ),
-                      onPressed: _showExportOptionsSheet,
-                      icon: Icon(Icons.download_rounded,
-                          size: 17, color: _brandNibOnInk),
-                      label: const Text('Export',
-                          style: TextStyle(
-                              fontSize: 12.5, fontWeight: FontWeight.w700)),
-                    ),
-                  ),
-                ] else ...[
-                  PopupMenuButton<String>(
-                    tooltip: 'Tools',
-                    icon: const Icon(Icons.more_vert_rounded, size: 21),
-                    onSelected: (val) {
-                      if (val == 'fonts') _openFontsLibrarySheet();
-                      if (val == 'scanner') _openDocumentScannerSheet();
-                      if (val == 'guide') _showQuickTourSheet();
-                    },
-                    itemBuilder: (ctx) => const [
-                      PopupMenuItem(
-                        value: 'fonts',
-                        child: ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(Icons.font_download_outlined, size: 20),
-                          title: Text('Fonts Library'),
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'scanner',
-                        child: ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading:
-                              Icon(Icons.document_scanner_outlined, size: 20),
-                          title: Text('Document Scanner'),
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'guide',
-                        child: ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(Icons.help_outline_rounded, size: 20),
-                          title: Text('Quick Guide & Help'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(width: 4),
-                ],
-              ],
-            ),
-            body: IndexedStack(
+                      )
+                    : null,
+            body: SafeArea(
+              top: !_inStudio && _docsTool == null,
+              bottom: false,
+              child: IndexedStack(
               // 0 = Studio, 1 = Home, 2 = Templates, 3 = Projects,
               // 4 = More (Docs Tools hub or the open Docs Tool view).
-              // Create (nav 2) is an action, not a tab, so it has no stack
-              // child: nav 0/1 map to stack 1/2, nav 3/4 map to stack 3/4.
+              // Nav order is Home / Projects / Create (action) /
+              // Templates / More, so nav 0→1, 1→3, 3→2, 4→4.
+              // Create (nav 2) is an action, not a tab, so it has no
+              // stack child and never becomes selected.
               index: _inStudio
                   ? 0
-                  : (_navIndex >= 3 ? _navIndex : _navIndex + 1),
+                  : _navToStack[_navIndex.clamp(0, 4)],
               children: [
                 _buildStudioView(stageBg),
                 _buildHomeView(),
@@ -3152,6 +3007,7 @@ class _StudioScreenState extends State<StudioScreen>
                 _buildProjectsView(),
                 _buildDocsToolsView(),
               ],
+            ),
             ),
             bottomNavigationBar: _inStudio
                 ? null
@@ -3164,8 +3020,9 @@ class _StudioScreenState extends State<StudioScreen>
                       onDestinationSelected: (i) {
                         if (i == 2) {
                           // Centre "+" is an action, not a tab: open the
-                          // new-project sheet and stay on the current tab.
-                          unawaited(_createNewProject());
+                          // Create chooser (Photo / Template / Collage /
+                          // Blank / Scan) and stay on the current tab.
+                          unawaited(_openCreateChooser());
                           return;
                         }
                         setState(() {
@@ -3179,19 +3036,17 @@ class _StudioScreenState extends State<StudioScreen>
                             selectedIcon: Icon(Icons.home_rounded),
                             label: 'Home'),
                         const NavigationDestination(
-                            icon: Icon(Icons.dashboard_outlined),
-                            selectedIcon: Icon(Icons.dashboard_rounded),
-                            label: 'Templates'),
-                        NavigationDestination(
-                            icon: Icon(Icons.add_circle_outline_rounded,
-                                size: 30, color: _amber),
-                            selectedIcon: Icon(Icons.add_circle_rounded,
-                                size: 30, color: _amber),
-                            label: 'Create'),
-                        const NavigationDestination(
                             icon: Icon(Icons.folder_outlined),
                             selectedIcon: Icon(Icons.folder_rounded),
                             label: 'Projects'),
+                        NavigationDestination(
+                            icon: _buildCreateNavButton(),
+                            selectedIcon: _buildCreateNavButton(),
+                            label: ''),
+                        const NavigationDestination(
+                            icon: Icon(Icons.dashboard_outlined),
+                            selectedIcon: Icon(Icons.dashboard_rounded),
+                            label: 'Templates'),
                         const NavigationDestination(
                             icon: Icon(Icons.more_horiz_rounded),
                             selectedIcon: Icon(Icons.more_horiz_rounded),
@@ -3304,6 +3159,489 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
+  /// Mockup editor top bar: left group [back, Undo, Redo], project name
+  /// in the middle (tap to rename), right group [Layers, amber Export].
+  /// Save Offline moved to the More sheet (rail → More).
+  /// "✓ Saved • just now" / "✓ Saved • 3 min ago" under the project name
+  /// in the editor top bar. Refreshes on the next rebuild (after a save
+  /// or any edit that rebuilds the studio).
+  String _autosaveText() {
+    final saved = _lastSavedAt;
+    if (saved == null) return '✓ Autosave on';
+    final mins = DateTime.now().difference(saved).inMinutes;
+    if (mins < 1) return '✓ Saved • just now';
+    if (mins == 1) return '✓ Saved • 1 min ago';
+    return '✓ Saved • $mins min ago';
+  }
+
+  PreferredSizeWidget _buildStudioAppBar() {
+    return AppBar(
+      toolbarHeight: 56,
+      automaticallyImplyLeading: false,
+      titleSpacing: 4,
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(1),
+        child: Container(height: 1, color: _borderColor),
+      ),
+      title: Row(
+        children: [
+          _topBarIconButton(
+            Icons.arrow_back_rounded,
+            'Back to Home',
+            _confirmExitStudio,
+          ),
+          const SizedBox(width: 4),
+          _topBarIconButton(
+            Icons.undo_rounded,
+            'Undo',
+            _undoCanvas,
+            enabled: _undoStack.isNotEmpty,
+          ),
+          const SizedBox(width: 4),
+          _topBarIconButton(
+            Icons.redo_rounded,
+            'Redo',
+            _redoCanvas,
+            enabled: _redoStack.isNotEmpty,
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: InkWell(
+              onTap: () => _renameProjectDialog(_project),
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            _project.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 14, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(Icons.edit_outlined,
+                            size: 13, color: _mutedColor),
+                      ],
+                    ),
+                    if (_lastSavedAt != null)
+                      AutosaveLine(text: _autosaveText()),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          InkWell(
+            onTap: () => _selectInspectorTab(3),
+            borderRadius: BorderRadius.circular(11),
+            child: Container(
+              height: 34,
+              padding: const EdgeInsets.symmetric(horizontal: 9),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: _cardBg,
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(
+                  color: _isDark
+                      ? const Color(0xFF292524)
+                      : const Color(0xFFFDE68A),
+                ),
+              ),
+              child: Text(
+                'Layers',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: _textColor,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFF59E0B),
+              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 34),
+              padding: const EdgeInsets.symmetric(horizontal: 13),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(11)),
+            ),
+            onPressed: _showExportOptionsSheet,
+            icon: const Icon(Icons.download_rounded, size: 17),
+            label: const Text('Export',
+                style:
+                    TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Mockup small button (34px, radius 11) for the editor top bar.
+  Widget _topBarIconButton(
+    IconData icon,
+    String tooltip,
+    VoidCallback onTap, {
+    bool enabled = true,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(11),
+        child: Container(
+          width: 34,
+          height: 34,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: _cardBg,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: _isDark
+                  ? const Color(0xFF292524)
+                  : const Color(0xFFFDE68A),
+            ),
+          ),
+          child: Icon(
+            icon,
+            size: 20,
+            color: enabled ? _textColor : _mutedColor,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Mockup Create button: 52×52 filled amber rounded square (radius
+  /// 19, white "+" 26px w300, amber shadow) with the "Create" label
+  /// below in amber-dark 10px w700. The label is baked into the icon
+  /// widget because NavigationBar styles all labels the same.
+  Widget _buildCreateNavButton() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 52,
+          height: 52,
+          decoration: BoxDecoration(
+            color: const Color(0xFFF59E0B),
+            borderRadius: BorderRadius.circular(19),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFFF59E0B).withOpacity(0.4),
+                blurRadius: 20,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          alignment: Alignment.center,
+          child: const Text(
+            '+',
+            style: TextStyle(
+              fontSize: 26,
+              fontWeight: FontWeight.w300,
+              color: Colors.white,
+            ),
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          'Create',
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: _isDark
+                ? const Color(0xFFFBBF24)
+                : const Color(0xFFD97706),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Grade 1 "More" sheet (rail → More): everything that used to live
+  /// in the Studio Tools popup and the old quick strip, plus Import
+  /// .qalamix (moved here from the Projects view). Nothing is lost.
+  Future<void> _showMoreSheet() async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: _cardBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 12),
+            Container(
+              width: 48,
+              height: 5,
+              decoration: BoxDecoration(
+                color: _mutedColor.withOpacity(0.35),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'More',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.save_outlined),
+              title: const Text('Save Offline'),
+              subtitle: const Text('Save this project on your phone'),
+              onTap: () => Navigator.pop(ctx, 'save'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.font_download_outlined),
+              title: const Text('Fonts Library'),
+              subtitle: const Text('Browse and install fonts'),
+              onTap: () => Navigator.pop(ctx, 'fonts'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.document_scanner_outlined),
+              title: const Text('Document Scanner'),
+              subtitle: const Text('Scan a page into the canvas'),
+              onTap: () => Navigator.pop(ctx, 'scanner'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_size_select_large),
+              title: const Text('Canvas Photo'),
+              subtitle: const Text('Set a photo as the canvas image'),
+              onTap: () => Navigator.pop(ctx, 'canvas'),
+            ),
+            ListTile(
+              leading: Icon(
+                  _showGuides
+                      ? Icons.grid_on_rounded
+                      : Icons.grid_off_rounded),
+              title: Text(
+                  _showGuides ? 'Hide Margin Guides' : 'Show Margin Guides'),
+              onTap: () => Navigator.pop(ctx, 'guides'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.file_open_outlined),
+              title: const Text('Import .qalamix'),
+              subtitle: const Text('Open a shared project file'),
+              onTap: () => Navigator.pop(ctx, 'import'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.category_outlined),
+              title: const Text('Add Shape'),
+              subtitle: const Text('Rectangle, circle, arrow and more'),
+              onTap: () => Navigator.pop(ctx, 'shape'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.style_outlined),
+              title: const Text('Styles'),
+              subtitle: const Text('One-tap looks for your text'),
+              onTap: () => Navigator.pop(ctx, 'styles'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.tune_rounded),
+              title: const Text('Selective edits'),
+              subtitle: const Text('Edit just one part of the photo'),
+              onTap: () => Navigator.pop(ctx, 'selective'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.history_rounded),
+              title: const Text('Edit history'),
+              subtitle: const Text('Versions — reopen any step'),
+              onTap: () => Navigator.pop(ctx, 'history'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.help_outline_rounded),
+              title: const Text('Quick Guide & Help'),
+              onTap: () => Navigator.pop(ctx, 'guide'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    if (choice == 'save') {
+      unawaited(_saveCurrentProject());
+    } else if (choice == 'fonts') {
+      _openFontsLibrarySheet();
+    } else if (choice == 'scanner') {
+      _openDocumentScannerSheet();
+    } else if (choice == 'canvas') {
+      await _importCanvasImage();
+    } else if (choice == 'guides') {
+      setState(() => _showGuides = !_showGuides);
+    } else if (choice == 'import') {
+      await _importProjectFile();
+    } else if (choice == 'shape') {
+      _openShapePickerSheet();
+    } else if (choice == 'styles') {
+      _openStylesPanel();
+    } else if (choice == 'selective') {
+      _openSelectiveEdits();
+    } else if (choice == 'history') {
+      _showEditStackSheet();
+    } else if (choice == 'guide') {
+      _showQuickTourSheet();
+    }
+  }
+
+  /// Runs an AI tool on the selected photo layer (or the topmost photo
+  /// layer when none is selected). Reports when there is no photo yet.
+  Future<void> _runAiToolOnActiveImage({
+    required bool removeBackground,
+  }) async {
+    DesignLayer? target;
+    final active = _activeLayer;
+    if (active != null && active.type == LayerType.image) {
+      target = active;
+    } else {
+      for (final layer in _page.layers.reversed) {
+        if (layer.type == LayerType.image) {
+          target = layer;
+          break;
+        }
+      }
+    }
+    if (target == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Add a photo to the canvas first')),
+      );
+      return;
+    }
+    if (removeBackground) {
+      await _applyBackgroundRemoval(target);
+    } else {
+      await _applyEnhance(target);
+    }
+  }
+
+  /// Display name for a bundled font family ("Nastaliq" for
+  /// NotoNastaliqUrdu, "Plus Jakarta" for PlusJakartaSans, …).
+  String _prettyFontFamily(String family) {
+    switch (family) {
+      case 'NotoNastaliqUrdu':
+        return 'Nastaliq';
+      case 'NotoNaskhArabic':
+        return 'Naskh';
+      case 'Gulzar':
+        return 'Gulzar';
+      case 'IBMPlexSansArabicSemiBold':
+        return 'IBM Plex Arabic';
+      case 'PlusJakartaSans':
+        return 'Plus Jakarta';
+      case 'PlayfairDisplay':
+        return 'Playfair';
+      default:
+        return family;
+    }
+  }
+
+  /// Mockup context chips under the canvas ("Font: Nastaliq / Size 42 /
+  /// Colour ▾ / Shadow") — reflects the selected text layer. Only shown
+  /// when a text layer is selected; tapping a chip opens the Design tab
+  /// where that property is edited.
+  Widget _buildContextChips() {
+    final layer = _activeLayer;
+    if (layer == null || layer.type != LayerType.text) {
+      return const SizedBox.shrink();
+    }
+    void openDesignTab() => _selectInspectorTab(0);
+    final hasShadow = layer.textShadowBlur > 0;
+    return Container(
+      width: double.infinity,
+      color: _panelBg,
+      padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            _contextChip(
+              'Font: ${_prettyFontFamily(layer.fontFamily)}',
+              highlighted: true,
+              onTap: openDesignTab,
+            ),
+            const SizedBox(width: 6),
+            _contextChip(
+              'Size ${layer.fontSize.round()}',
+              onTap: openDesignTab,
+            ),
+            const SizedBox(width: 6),
+            _contextChip(
+              'Colour ▾',
+              dotColor: layer.textColor,
+              onTap: openDesignTab,
+            ),
+            const SizedBox(width: 6),
+            _contextChip(
+              hasShadow ? 'Shadow ✓' : 'Shadow',
+              onTap: openDesignTab,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _contextChip(
+    String label, {
+    bool highlighted = false,
+    Color? dotColor,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: highlighted ? _amberTintBg : _chipBg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: highlighted ? _amberTintBorder : _borderColor,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (dotColor != null) ...[
+              Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: _borderColor),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: highlighted ? _accentText : _textColor,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildStudioView(Color stageBg) {
     final layer = _activeLayer;
     final screenH = MediaQuery.of(context).size.height;
@@ -3311,7 +3649,7 @@ class _StudioScreenState extends State<StudioScreen>
     final standardH = math.min(395.0, math.max(290.0, screenH * 0.41));
     final tallH = math.min(540.0, math.max(375.0, screenH * 0.56));
     // Cap the sheet so at least 120px of canvas stays visible below the
-    // 56px quick strip and the 56px pages bar. (H2)
+    // context chips row and the 56px pages bar. (H2)
     final maxSheetH = math.max(200.0, screenH - 56 - 56 - 120);
     final cappedStandardH = math.min(standardH, maxSheetH);
     final cappedTallH = math.min(tallH, maxSheetH);
@@ -3320,6 +3658,22 @@ class _StudioScreenState extends State<StudioScreen>
     // gesture-nav phones. (H1)
     final expandedH =
         (_sheetTall ? cappedTallH : cappedStandardH) + bottomInset;
+
+    final canvasWidget = LayerCanvas(
+      page: _page,
+      selectedLayerId: _selectedLayerId,
+      exportBoundaryKey: _canvasExportKey,
+      showSelectionHandles: !_hideOverlaysForExport,
+      showGuides: _showGuides,
+      hideOverlaysForExport: _hideOverlaysForExport,
+      forceTransparentBackground: _exportTransparentCanvas,
+      onSelectLayer: _selectLayer,
+      onUpdateLayer: (_) {
+        setState(() {});
+        _scheduleAutosave();
+      },
+      onInteractionStart: _pushUndoSnapshot,
+    );
 
     return Column(
       children: [
@@ -3375,79 +3729,48 @@ class _StudioScreenState extends State<StudioScreen>
         Expanded(
           child: Container(
             color: stageBg,
-            child: LayerCanvas(
-              page: _page,
-              selectedLayerId: _selectedLayerId,
-              exportBoundaryKey: _canvasExportKey,
-              showSelectionHandles: !_hideOverlaysForExport,
-              showGuides: _showGuides,
-              hideOverlaysForExport: _hideOverlaysForExport,
-              forceTransparentBackground: _exportTransparentCanvas,
-              onSelectLayer: _selectLayer,
-              onUpdateLayer: (_) {
-                setState(() {});
-                _scheduleAutosave();
-              },
-              onInteractionStart: _pushUndoSnapshot,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: _compareActive && _compareOriginalFile != null
+                      ? CompareOverlay(
+                          edited: canvasWidget,
+                          original: Image.file(
+                            _compareOriginalFile!,
+                            fit: BoxFit.contain,
+                          ),
+                          showHint: true,
+                        )
+                      : canvasWidget,
+                ),
+                // Floating mini-toolbar (mockup): a fixed pill at the
+                // top-right of the canvas while a layer is selected.
+                // The mockup places it above the selected element; the
+                // canvas widget exposes no selection geometry, so a
+                // fixed corner pill is the closest stock-widget match.
+                if (layer != null)
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: FloatingMiniToolbar(
+                      isLocked: layer.locked,
+                      onAction: _handleContextAction,
+                    ),
+                  ),
+              ],
             ),
           ),
         ),
-        Container(
-          height: 56,
-          decoration: BoxDecoration(
-            color: _panelBg,
-            border: Border(top: BorderSide(color: _borderColor)),
+        // Context toolbar (mockup): text → Font / Size / Colour / Bold,
+        // photo → Crop / Filter / BG remove / Erase.
+        if (layer != null)
+          ContextToolbar(
+            selection: layer.type == LayerType.text
+                ? ContextSelection.text
+                : ContextSelection.photo,
+            onAction: _handleContextAction,
           ),
-          child: Stack(
-            children: [
-              ListView(
-                scrollDirection: Axis.horizontal,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                children: [
-                  _quickBtn(Icons.photo_size_select_large, 'Canvas Pic',
-                      _importCanvasImage,
-                      highlight: true),
-                  _quickBtn(Icons.document_scanner_outlined, 'Scanner',
-                      _openDocumentScannerSheet,
-                      tealAccent: true),
-                  _quickBtn(Icons.undo_rounded, 'Undo', _undoCanvas,
-                      enabled: _undoStack.isNotEmpty),
-                  _quickBtn(Icons.redo_rounded, 'Redo', _redoCanvas,
-                      enabled: _redoStack.isNotEmpty),
-                  _quickBtn(Icons.title_rounded, 'Add Text', _addTextLayer),
-                  _quickBtn(Icons.font_download_outlined, 'Fonts',
-                      _openFontsLibrarySheet),
-                  _quickBtn(Icons.add_photo_alternate_outlined, 'Overlay',
-                      _addOverlayImage),
-                  _quickBtn(
-                      Icons.category_outlined, 'Shape', _openShapePickerSheet),
-                ],
-              ),
-              // End-fade: hints the strip scrolls for more actions. (M7)
-              Positioned(
-                right: 0,
-                top: 0,
-                bottom: 0,
-                child: IgnorePointer(
-                  child: Container(
-                    width: 28,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.centerLeft,
-                        end: Alignment.centerRight,
-                        colors: [
-                          _panelBg.withOpacity(0),
-                          _panelBg,
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+        _buildContextChips(),
         AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
@@ -3505,75 +3828,125 @@ class _StudioScreenState extends State<StudioScreen>
                         ),
                         Row(
                           children: [
-                            Expanded(
-                              child: Row(
-                                children: [
-                                  _railItem(
-                                    icon: Icons.tune_rounded,
-                                    label: 'Tools',
-                                    selected: _inspectorTab == 0,
-                                    onTap: () => _selectInspectorTab(0),
-                                  ),
-                                  _railItem(
-                                    icon: Icons.auto_fix_high_rounded,
-                                    label: 'Adjust',
-                                    selected: _inspectorTab == 2,
-                                    onTap: () => _selectInspectorTab(2),
-                                  ),
-                                  _railItem(
-                                    icon: Icons.image_outlined,
-                                    label: 'Effects',
-                                    selected: _inspectorTab == 1,
-                                    onTap: () => _selectInspectorTab(1),
-                                  ),
-                                  _railItem(
-                                    icon:
-                                        Icons.format_list_bulleted_rounded,
-                                    label: 'Layers',
-                                    selected: _inspectorTab == 3,
-                                    badge: _page.layers.isEmpty
-                                        ? null
-                                        : '${_page.layers.length}',
-                                    onTap: () => _selectInspectorTab(3),
-                                  ),
-                                  _railItem(
-                                    icon: Icons.add_rounded,
-                                    label: 'Add',
-                                    selected: false,
-                                    onTap: _openAddSheet,
-                                  ),
-                                ],
-                              ),
+                            _railItem(
+                              glyph: '\uFF34',
+                              label: 'Text',
+                              selected:
+                                  _inspectorTab == 0 && _sheetExpanded,
+                              onTap: _onRailText,
                             ),
+                            _railItem(
+                              glyph: '\uD83D\uDFBC',
+                              label: 'Image',
+                              selected: false,
+                              onTap: () =>
+                                  unawaited(_addOverlayImage()),
+                            ),
+                            _railItem(
+                              glyph: '\u273F',
+                              label: 'Sticker',
+                              selected: false,
+                              onTap: _openAddPanelSheet,
+                            ),
+                            _railItem(
+                              glyph: '\u270E',
+                              label: 'Draw',
+                              selected: false,
+                              // Draw strokes render to a transparent PNG
+                              // and are added as an image layer — the
+                              // .qalamix schema has no freehand/path layer
+                              // kind, so no schema change is needed.
+                              onTap: _openDrawPanel,
+                            ),
+                            _railItem(
+                              glyph: '\u25D0',
+                              label: 'Filter',
+                              selected:
+                                  _inspectorTab == 2 && _sheetExpanded,
+                              onTap: () => _selectInspectorTab(2),
+                            ),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            _railItem(
+                              glyph: '\u25A6',
+                              label: 'BG',
+                              selected: false,
+                              onTap: _onRailBg,
+                            ),
+                            _railItem(
+                              glyph: '\u2B12',
+                              label: 'Layers',
+                              selected:
+                                  _inspectorTab == 3 && _sheetExpanded,
+                              badge: _page.layers.isEmpty
+                                  ? null
+                                  : '${_page.layers.length}',
+                              onTap: () => _selectInspectorTab(3),
+                            ),
+                            _railItem(
+                              glyph: '\u2922',
+                              label: 'Size',
+                              selected: false,
+                              // Canvas size presets live in the Design
+                              // tab (no layer selected); Size opens them.
+                              onTap: _openSizeTab,
+                            ),
+                            _railItem(
+                              glyph: '\u2726',
+                              label: 'AI Tools',
+                              selected: false,
+                              onTap: _openAiToolsSheet,
+                            ),
+                            _railItem(
+                              glyph: '\u2022\u2022\u2022',
+                              label: 'More',
+                              selected: false,
+                              onTap: _showMoreSheet,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Every tool is labelled — no guessing needed',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: _subColor.withOpacity(0.6),
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            const Spacer(),
                             if (_sheetExpanded)
-                              Padding(
-                                padding: const EdgeInsets.only(left: 4),
-                                child: InkWell(
-                                  onTap: () =>
-                                      setState(() => _sheetTall = !_sheetTall),
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 5),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          _sheetTall ? _amberTintBg : _chipBg,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: _sheetTall
-                                            ? _amberTintBorder
-                                            : _borderColor,
-                                      ),
+                              InkWell(
+                                onTap: () => setState(
+                                    () => _sheetTall = !_sheetTall),
+                                borderRadius: BorderRadius.circular(10),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: _sheetTall
+                                        ? _amberTintBg
+                                        : _chipBg,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: _sheetTall
+                                          ? _amberTintBorder
+                                          : _borderColor,
                                     ),
-                                    child: Text(
-                                      _sheetTall ? 'Smaller' : 'Larger',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: _sheetTall
-                                            ? _brandNibInk
-                                            : _textColor,
-                                      ),
+                                  ),
+                                  child: Text(
+                                    _sheetTall ? 'Smaller' : 'Larger',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: _sheetTall
+                                          ? _brandNibInk
+                                          : _textColor,
                                     ),
                                   ),
                                 ),
@@ -3615,68 +3988,10 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
-  Widget _quickBtn(
-    IconData icon,
-    String label,
-    VoidCallback onTap, {
-    bool highlight = false,
-    bool danger = false,
-    bool tealAccent = false,
-    bool enabled = true,
-  }) {
-    final bg = !enabled
-        ? _chipBg
-        : highlight
-            ? _inkPrimary
-            : (danger
-                ? Colors.redAccent.withOpacity(0.12)
-                : (tealAccent ? _scannerTealBg : _chipBg));
-    final fg = !enabled
-        ? _mutedColor
-        : highlight
-            ? _onInkPrimary
-            : (danger
-                ? Colors.redAccent
-                : (tealAccent ? _scannerTeal : _textColor));
-    final iconColor =
-        !enabled ? _mutedColor : (highlight ? _brandNibOnInk : fg);
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: InkWell(
-        onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 12),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(10),
-            border: highlight
-                ? null
-                : Border.all(
-                    color: danger
-                        ? Colors.redAccent.withOpacity(0.32)
-                        : (tealAccent ? _scannerTealBorder : _borderColor),
-                  ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 15, color: iconColor),
-              const SizedBox(width: 5),
-              Text(label,
-                  style: TextStyle(
-                      fontSize: 12.5, fontWeight: FontWeight.w600, color: fg)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // Grade 1: labelled editor tool rail (icon + label per tool, amber =
-  // selected). Replaces the old text ChoiceChip row. Tools/Adjust/Effects/
-  // Layers map onto the existing inspector tabs (0 Style, 2 Adjust,
-  // 1 Photo/effects, 3 Layers); Add opens the add sheet.
+  // Grade 1: mockup tool rail — 10 labelled tools in 2 rows of 5
+  // (Text / Image / Sticker / Draw / Filter / BG / Layers / Size /
+  // AI Tools / More). Text, Filter and Layers map onto the inspector
+  // tabs (0 Design, 2 Effects, 3 Layers); the rest are actions.
   void _selectInspectorTab(int idx) {
     setState(() {
       if (_inspectorTab == idx && _sheetExpanded) {
@@ -3690,8 +4005,1678 @@ class _StudioScreenState extends State<StudioScreen>
     });
   }
 
+  /// Rail "Text": edit the selected text layer, or add a new text layer
+  /// when none is selected.
+  void _onRailText() {
+    final active = _activeLayer;
+    if (active != null && active.type == LayerType.text) {
+      _selectInspectorTab(0);
+    } else {
+      _addTextLayer();
+    }
+  }
+
+  /// Rail "BG": run the BG remover on a photo layer; with no photo on
+  /// the canvas, open the Photo tab where the BG controls live.
+  void _onRailBg() {
+    final hasPhoto =
+        _page.layers.any((layer) => layer.type == LayerType.image);
+    if (hasPhoto) {
+      unawaited(_runAiToolOnActiveImage(removeBackground: true));
+    } else {
+      _selectInspectorTab(1);
+    }
+  }
+
+  /// Rail "AI Tools": bottom sheet with the two AI tools. Enhance opens
+  /// the Enhance panel (previews + Amount + Save as Look + Copy edits);
+  /// Remove Background opens the processing/result flow with the
+  /// background-finish strip. The engine calls are unchanged.
+  void _openAiToolsSheet() {
+    unawaited(showAiToolsSheet(
+      context,
+      onRemoveBackground: _openBgRemoverFlow,
+      onEnhance: _openEnhancePanel,
+    ));
+  }
+
+  // ------------------------------------------------------------------
+  // Mockup v3/v4 wiring helpers (coordinator-owned).
+  // ------------------------------------------------------------------
+
+  /// Paywall CTA (no real payments until the 3 Dec build): honest note.
+  void _onChoosePlan(String planId) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          planId == 'yearly'
+              ? 'Pro is coming on 3 Dec — the Yearly (Rs 1,999) plan will be available then.'
+              : 'Pro is coming on 3 Dec — the Monthly (Rs 299) plan will be available then.',
+        ),
+      ),
+    );
+  }
+
+  /// PRO crown button (Docs hub PRO pill): soft paywall trigger.
+  void _showProPaywall() {
+    unawaited(PaywallTriggers.showFromCrown(
+      context,
+      onChoosePlan: _onChoosePlan,
+    ));
+  }
+
+  /// Full Settings screen (mockup screen ㉔). Cache size is measured
+  /// first; clearing only removes thumbnails + temp files — never
+  /// `qalamix_images/` (project photos live there).
+  Future<void> _openSettingsScreen() async {
+    final cacheBytes = await _measureCacheSize();
+    if (!mounted) return;
+    setState(() => _cacheSizeBytes = cacheBytes);
+    await Navigator.of(context).push(
+      QalamixPageRoute(
+        page: SettingsScreen(
+          themeMode: appThemeMode.value,
+          trueBlack: appTrueBlackMode.value,
+          onThemeChanged: (mode) {
+            appThemeMode.value = mode;
+            unawaited(saveAppThemeMode(mode));
+          },
+          onTrueBlackChanged: (next) {
+            appTrueBlackMode.value = next;
+            unawaited(saveAppTrueBlackMode(next));
+            if (next && appThemeMode.value == ThemeMode.light) {
+              appThemeMode.value = ThemeMode.dark;
+              unawaited(saveAppThemeMode(ThemeMode.dark));
+            }
+          },
+          exportDefaults: ExportDefaults(
+            format: _exportFormat == 'jpg'
+                ? QalamixExportFormat.jpg
+                : QalamixExportFormat.png,
+            jpgQuality: _exportJpgQuality,
+          ),
+          onExportDefaultsChanged: (d) {
+            setState(() {
+              _exportFormat = d.format.name;
+              _exportJpgQuality = d.jpgQuality;
+            });
+            unawaited(QalamixFlagStore.write(
+              'qalamix_export_defaults.txt',
+              '${d.format.name}|${d.jpgQuality}',
+            ));
+          },
+          cacheSizeBytes: _cacheSizeBytes,
+          onClearCache: () => unawaited(_clearCache()),
+          isClearingCache: _isMeasuringCache,
+          isPro: false,
+          onProTap: _showProPaywall,
+          onRateTap: () {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Rate Qalamix on Google Play — the store listing goes live at launch',
+                ),
+              ),
+            );
+          },
+          onShareTap: () {
+            unawaited(Share.share(
+              'Try Qalamix — design editor app. Create stunning designs in Urdu & English.',
+            ));
+          },
+          onHelpTap: _showQuickTourSheet,
+        ),
+      ),
+    );
+  }
+
+  /// Sums `qalamix_thumbs/` + the temp directory (export scratch).
+  Future<int> _measureCacheSize() async {
+    var total = 0;
+    try {
+      final docsDir = await getApplicationDocumentsDirectory();
+      final thumbs = Directory(p.join(docsDir.path, 'qalamix_thumbs'));
+      if (thumbs.existsSync()) {
+        for (final f in thumbs.listSync(recursive: true)) {
+          if (f is File) total += f.lengthSync();
+        }
+      }
+      final tmp = await getTemporaryDirectory();
+      if (tmp.existsSync()) {
+        for (final f in tmp.listSync()) {
+          if (f is File) total += f.lengthSync();
+        }
+      }
+    } catch (_) {}
+    return total;
+  }
+
+  /// Clears thumbnails + temp files only. Project photos in
+  /// `qalamix_images/` and installed fonts are never touched.
+  Future<void> _clearCache() async {
+    setState(() => _isMeasuringCache = true);
+    try {
+      final docsDir = await getApplicationDocumentsDirectory();
+      final thumbs = Directory(p.join(docsDir.path, 'qalamix_thumbs'));
+      if (thumbs.existsSync()) await thumbs.delete(recursive: true);
+      final tmp = await getTemporaryDirectory();
+      if (tmp.existsSync()) {
+        for (final f in tmp.listSync()) {
+          try {
+            await f.delete(recursive: true);
+          } catch (_) {}
+        }
+      }
+      _projectThumbCache.clear();
+      _projectThumbStamp.clear();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _isMeasuringCache = false;
+      _cacheSizeBytes = 0;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Cache cleared')),
+    );
+  }
+
+  /// Create chooser (mockup screen ⑱): Photo / Template / Collage /
+  /// Blank / Scan + size row + recents.
+  Future<void> _openCreateChooser() async {
+    await showCreateChooser(
+      context,
+      recents: _projects
+          .take(5)
+          .map((proj) => RecentProject(id: proj.id, name: proj.name))
+          .toList(),
+      onChoose: (choice, size) {
+        final dims = _chooserSizeDims(size);
+        switch (choice) {
+          case CreateChoice.photo:
+            unawaited(_openPhotoAsProject());
+            break;
+          case CreateChoice.template:
+            setState(() => _navIndex = 3);
+            break;
+          case CreateChoice.collage:
+            unawaited(_openCollageScreen());
+            break;
+          case CreateChoice.blankColour:
+            unawaited(_createBlankProject(
+              dims.$1,
+              dims.$2,
+              'Untitled Design',
+            ));
+            break;
+          case CreateChoice.scan:
+            _openDocumentScannerSheet();
+            break;
+        }
+      },
+      onOpenRecent: (recent) {
+        final proj = _projectById(recent.id);
+        if (proj != null) unawaited(_openExistingProject(proj));
+      },
+    );
+  }
+
+  /// Chooser size row → canvas dimensions (px).
+  (double, double) _chooserSizeDims(String size) {
+    switch (size) {
+      case '9:16':
+        return (1080, 1920);
+      case '1:1':
+        return (1080, 1080);
+      case '4:5':
+        return (1080, 1350);
+      case 'A4':
+        return (1654, 2339);
+      default:
+        return (1080, 1350);
+    }
+  }
+
+  /// Creates a blank project of the given size and opens it in the
+  /// Studio. Used by the Create chooser and onboarding.
+  Future<void> _createBlankProject(double w, double h, String name) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final fresh = DesignProject(
+      id: 'proj_blank_$now',
+      name: name,
+      updatedAt: now,
+      pages: [
+        DocumentPage(
+          id: 'page_1',
+          title: 'Design 1',
+          width: w,
+          height: h,
+          backgroundColor: const Color(0xFFFAF9F6),
+          layers: const [],
+        ),
+      ],
+    );
+    await LocalProjectStore.instance.saveProject(fresh);
+    final list = await LocalProjectStore.instance.loadAllProjects();
+    if (!mounted) return;
+    setState(() {
+      _projects = list;
+      _project = fresh;
+      _pageIndex = 0;
+      _selectedLayerId = null;
+      _inspectorTab = 0;
+      _sheetExpanded = _sheetExpandedOnStudioEntry();
+      _sheetTall = false;
+      _sheetUserCollapsed = false;
+      _clearUndoHistory();
+      _compareActive = false;
+      _compareOriginalFile = null;
+      _studioEntrySnapshot = (0, fresh.encode());
+      _inStudio = true;
+    });
+    unawaited(_generateAndCacheProjectThumb(fresh));
+  }
+
+  /// Photo choice: pick a photo and open it as a new project (no AI
+  /// tool run — unlike [_openPhotoWithAiTool]).
+  Future<void> _openPhotoAsProject() async {
+    final picked = await _picker.pickImage(source: ImageSource.gallery);
+    if (picked == null) return;
+    final permanentPath = await _persistPickedImageOffline(picked.path);
+    final bytes = await File(permanentPath).readAsBytes();
+    final decoded = img.decodeImage(bytes);
+    final natW = (decoded?.width ?? 1080).toDouble();
+    final natH = (decoded?.height ?? 1080).toDouble();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final layerId = 'img_${DateTime.now().microsecondsSinceEpoch}';
+    final fresh = DesignProject(
+      id: 'proj_photo_$now',
+      name: 'Photo Design',
+      updatedAt: now,
+      pages: [
+        DocumentPage(
+          id: 'page_1',
+          title: 'Photo 1',
+          width: natW,
+          height: natH,
+          backgroundColor: const Color(0xFF111317),
+          layers: [
+            DesignLayer(
+              id: layerId,
+              name: 'Photo Layer',
+              type: LayerType.image,
+              x: 0,
+              y: 0,
+              width: natW,
+              height: natH,
+              isCanvasBackground: true,
+              aspectLocked: false,
+              objectFit: BoxFit.cover,
+              localImagePath: permanentPath,
+            ),
+          ],
+        ),
+      ],
+    );
+    await LocalProjectStore.instance.saveProject(fresh);
+    final list = await LocalProjectStore.instance.loadAllProjects();
+    if (!mounted) return;
+    setState(() {
+      _projects = list;
+      _project = fresh;
+      _pageIndex = 0;
+      _selectedLayerId = layerId;
+      _inspectorTab = 1;
+      _sheetExpanded = false;
+      _sheetTall = false;
+      _clearUndoHistory();
+      _compareActive = false;
+      _compareOriginalFile = null;
+      _studioEntrySnapshot = (0, fresh.encode());
+      _inStudio = true;
+    });
+    unawaited(_generateAndCacheProjectThumb(fresh));
+  }
+
+  /// Collage choice: pick cells, then build the project.
+  Future<void> _openCollageScreen() async {
+    await Navigator.of(context).push(
+      QalamixPageRoute(
+        page: CollageScreen(
+          onDone: (cells) {
+            Navigator.of(context).pop();
+            unawaited(_createCollageProject(cells));
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Builds a 1080×1080 collage project — one image layer per cell,
+  /// positioned from the cell's fractional rect.
+  Future<void> _createCollageProject(List<CollageCell> cells) async {
+    const pageW = 1080.0;
+    const pageH = 1080.0;
+    final layers = <DesignLayer>[];
+    var n = 0;
+    for (final cell in cells) {
+      final path = cell.imagePath;
+      if (path == null) continue;
+      n++;
+      layers.add(DesignLayer(
+        id: 'img_collage_${DateTime.now().microsecondsSinceEpoch}_$n',
+        name: 'Collage Photo $n',
+        type: LayerType.image,
+        x: cell.rect.left * pageW,
+        y: cell.rect.top * pageH,
+        width: cell.rect.width * pageW,
+        height: cell.rect.height * pageH,
+        aspectLocked: false,
+        objectFit: BoxFit.cover,
+        localImagePath: path,
+      ));
+    }
+    if (layers.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final fresh = DesignProject(
+      id: 'proj_collage_$now',
+      name: 'Collage',
+      updatedAt: now,
+      pages: [
+        DocumentPage(
+          id: 'page_1',
+          title: 'Collage 1',
+          width: pageW,
+          height: pageH,
+          backgroundColor: const Color(0xFFFAF9F6),
+          layers: layers,
+        ),
+      ],
+    );
+    await LocalProjectStore.instance.saveProject(fresh);
+    final list = await LocalProjectStore.instance.loadAllProjects();
+    if (!mounted) return;
+    setState(() {
+      _projects = list;
+      _project = fresh;
+      _pageIndex = 0;
+      _selectedLayerId = null;
+      _inspectorTab = 0;
+      _sheetExpanded = false;
+      _sheetTall = false;
+      _clearUndoHistory();
+      _compareActive = false;
+      _compareOriginalFile = null;
+      _studioEntrySnapshot = (0, fresh.encode());
+      _inStudio = true;
+    });
+    unawaited(_generateAndCacheProjectThumb(fresh));
+  }
+
+  /// Home empty state ("See a sample design"): a small sample project
+  /// — amber canvas, "Eid Mubarak" Nastaliq + English subtitle.
+  Future<void> _openSampleDesign() async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final fresh = DesignProject(
+      id: 'proj_sample_$now',
+      name: 'Sample Design',
+      updatedAt: now,
+      pages: [
+        DocumentPage(
+          id: 'page_1',
+          title: 'Design 1',
+          width: 1080,
+          height: 1350,
+          backgroundColor: const Color(0xFFF59E0B),
+          layers: [
+            DesignLayer(
+              id: 'txt_sample_1',
+              name: 'Eid Mubarak',
+              type: LayerType.text,
+              x: 108,
+              y: 420,
+              width: 864,
+              height: 260,
+              text: 'عید مبارک',
+              isRtl: true,
+              fontFamily: 'NotoNastaliqUrdu',
+              fontSize: 72,
+              lineHeight: 2.3,
+              textColor: const Color(0xFFFFFFFF),
+              textAlign: TextAlign.center,
+            ),
+            DesignLayer(
+              id: 'txt_sample_2',
+              name: 'Subtitle',
+              type: LayerType.text,
+              x: 108,
+              y: 700,
+              width: 864,
+              height: 80,
+              text: 'Made with Qalamix',
+              isRtl: false,
+              fontFamily: 'PlusJakartaSans',
+              fontSize: 30,
+              lineHeight: 1.35,
+              textColor: const Color(0xFFFFFFFF),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ],
+    );
+    await LocalProjectStore.instance.saveProject(fresh);
+    final list = await LocalProjectStore.instance.loadAllProjects();
+    if (!mounted) return;
+    setState(() {
+      _projects = list;
+      _project = fresh;
+      _pageIndex = 0;
+      _selectedLayerId = null;
+      _inspectorTab = 0;
+      _sheetExpanded = false;
+      _sheetTall = false;
+      _clearUndoHistory();
+      _compareActive = false;
+      _compareOriginalFile = null;
+      _studioEntrySnapshot = (0, fresh.encode());
+      _inStudio = true;
+    });
+    unawaited(_generateAndCacheProjectThumb(fresh));
+  }
+
+  /// Home "Object Eraser" tile: pick a photo, then paint the mask.
+  /// The eraser model itself arrives on 3 Dec (MI-GAN, ~16 MB,
+  /// downloads on first use) — the screen is honest about that.
+  Future<void> _openObjectEraser() async {
+    final picked = await _picker.pickImage(source: ImageSource.gallery);
+    if (picked == null) return;
+    final bytes = await File(picked.path).readAsBytes();
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      QalamixPageRoute(
+        page: ObjectEraserScreen(
+          imageBytes: bytes,
+          onMaskDone: (maskPoints, brushSize) {
+            Navigator.of(context).pop();
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Mask saved ✓ — the eraser model arrives on 3 Dec (about 16 MB, downloads on first use)',
+                ),
+              ),
+            );
+          },
+          onCancel: () => Navigator.of(context).pop(),
+        ),
+      ),
+    );
+  }
+
+  /// Context toolbar "Erase": same eraser screen for the active photo.
+  Future<void> _openObjectEraserForLayer(DesignLayer layer) async {
+    final path = _effectiveImagePath(layer);
+    if (path == null || !File(path).existsSync()) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Add a photo to the canvas first')),
+      );
+      return;
+    }
+    final bytes = await File(path).readAsBytes();
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      QalamixPageRoute(
+        page: ObjectEraserScreen(
+          imageBytes: bytes,
+          onMaskDone: (maskPoints, brushSize) {
+            Navigator.of(context).pop();
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Mask saved ✓ — the eraser model arrives on 3 Dec (about 16 MB, downloads on first use)',
+                ),
+              ),
+            );
+          },
+          onCancel: () => Navigator.of(context).pop(),
+        ),
+      ),
+    );
+  }
+
+  /// Home "Urdu Fonts" tile: pick a font, then open a new project
+  /// with a sample text layer in that font.
+  Future<void> _openFontPickerForHome() async {
+    await FontPickerSheet.show(
+      context,
+      onFontSelected: (family) {
+        unawaited(_createFontSampleProject(family));
+      },
+    );
+  }
+
+  /// New project whose first text layer uses [family].
+  Future<void> _createFontSampleProject(String family) async {
+    final urdu = _isUrduFontFamily(family);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final fresh = DesignProject(
+      id: 'proj_font_$now',
+      name: 'Font: $family',
+      updatedAt: now,
+      pages: [
+        DocumentPage(
+          id: 'page_1',
+          title: 'Design 1',
+          width: 1080,
+          height: 1350,
+          backgroundColor: const Color(0xFFFAF9F6),
+          layers: [
+            DesignLayer(
+              id: 'txt_font_1',
+              name: 'Font Sample',
+              type: LayerType.text,
+              x: 108,
+              y: 480,
+              width: 864,
+              height: 300,
+              text: urdu ? 'قلمکس' : 'Qalamix',
+              isRtl: urdu,
+              fontFamily: family,
+              fontSize: 72,
+              lineHeight: urdu ? 2.3 : 1.35,
+              textColor: const Color(0xFF1C1917),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ],
+    );
+    await LocalProjectStore.instance.saveProject(fresh);
+    final list = await LocalProjectStore.instance.loadAllProjects();
+    if (!mounted) return;
+    setState(() {
+      _projects = list;
+      _project = fresh;
+      _pageIndex = 0;
+      _selectedLayerId = 'txt_font_1';
+      _inspectorTab = 0;
+      _sheetExpanded = true;
+      _sheetTall = false;
+      _sheetUserCollapsed = false;
+      _clearUndoHistory();
+      _compareActive = false;
+      _compareOriginalFile = null;
+      _studioEntrySnapshot = (0, fresh.encode());
+      _inStudio = true;
+    });
+    unawaited(_generateAndCacheProjectThumb(fresh));
+  }
+
+  /// Font picker for the selected text layer (Design tab).
+  Future<void> _openFontPickerForLayer(DesignLayer layer) async {
+    await FontPickerSheet.show(
+      context,
+      initialFamily: layer.fontFamily,
+      onFontSelected: (family) {
+        _pushUndoSnapshot(label: 'Change font');
+        setState(() {
+          layer.fontFamily = family;
+          final urdu = _isUrduFontFamily(family);
+          layer.isRtl = urdu;
+          layer.lineHeight = urdu ? 2.3 : 1.35;
+        });
+        _scheduleAutosave();
+      },
+    );
+  }
+
+  /// True when [family] renders Urdu/Arabic script (bundled Nastaliq /
+  /// Naskh / Gulzar / Arabic families, or an installed custom font
+  /// flagged RTL when it was imported).
+  bool _isUrduFontFamily(String family) {
+    for (final c in _customFonts) {
+      if (c.family == family) return c.isRtl;
+    }
+    final lower = family.toLowerCase();
+    return lower.contains('nastaliq') ||
+        lower.contains('naskh') ||
+        lower.contains('gulzar') ||
+        lower.contains('arabic');
+  }
+
+  /// Rail "Sticker": Stickers / Calligraphy / Quotes panel (mockup
+  /// screen ㉘) + the "Save to My stickers" cutout maker (reuses the
+  /// ML Kit BG remover).
+  Future<void> _openAddPanelSheet() async {
+    await _showAddPanel();
+  }
+
+  Future<void> _showAddPanel({Uint8List? cutoutBytes}) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _panelBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.85,
+          child: AddPanel(
+            cutoutBytes: cutoutBytes,
+            onAddSticker: (data) {
+              Navigator.of(context).pop();
+              _addStickerLayer(data);
+            },
+            onAddCalligraphy: (text, style) {
+              Navigator.of(context).pop();
+              _addCalligraphyLayer(text, style);
+            },
+            onAddQuote: (text) {
+              Navigator.of(context).pop();
+              _addQuoteLayer(text);
+            },
+            onMakeCutout: () async {
+              Navigator.of(context).pop();
+              await _makeCutoutForStickers();
+            },
+            onCutoutSaved: (bytes) {
+              unawaited(_saveStickerCutout(bytes));
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Adds a sticker glyph (or a shape fallback) as a text layer.
+  void _addStickerLayer(StickerData data) {
+    final glyph = data.glyph ??
+        switch (data.shape) {
+          StickerShape.star => '★',
+          StickerShape.heart => '♥',
+          StickerShape.crescent => '☾',
+          StickerShape.flower => '✿',
+          StickerShape.none => '✦',
+        };
+    _addTextLayerWith(
+      text: glyph,
+      fontFamily: 'PlusJakartaSans',
+      fontSize: 96,
+      isRtl: false,
+      lineHeight: 1.2,
+    );
+  }
+
+  /// Adds calligraphy text (Nastaliq; Gold colour or 3D shadow).
+  void _addCalligraphyLayer(String text, CalligraphyStyle style) {
+    _addTextLayerWith(
+      text: text,
+      fontFamily: 'NotoNastaliqUrdu',
+      fontSize: 56,
+      isRtl: true,
+      lineHeight: 2.3,
+      textColor:
+          style.name == 'Gold' ? const Color(0xFFD4A017) : null,
+      shadowColor:
+          style.is3d ? const Color(0xFF92400E) : null,
+      shadowBlur: 2,
+      shadowOffsetX: style.is3d ? 3 : 0,
+      shadowOffsetY: style.is3d ? 3 : 0,
+    );
+  }
+
+  /// Adds a quote line as a Nastaliq text layer.
+  void _addQuoteLayer(String text) {
+    _addTextLayerWith(
+      text: text,
+      fontFamily: 'NotoNastaliqUrdu',
+      fontSize: 36,
+      isRtl: true,
+      lineHeight: 2.3,
+    );
+  }
+
+  /// Adds a text layer with the given styling, centred on the canvas.
+  void _addTextLayerWith({
+    required String text,
+    String fontFamily = 'NotoNastaliqUrdu',
+    double fontSize = 44,
+    Color? textColor,
+    bool isRtl = true,
+    double lineHeight = 2.3,
+    Color? shadowColor,
+    double shadowBlur = 2,
+    double shadowOffsetX = 0,
+    double shadowOffsetY = 0,
+  }) {
+    final lightBg = _page.backgroundColor.alpha == 0 ||
+        _page.backgroundColor.computeLuminance() > 0.45;
+    final layer = DesignLayer(
+      id: 'txt_${DateTime.now().microsecondsSinceEpoch}',
+      name: 'Text',
+      type: LayerType.text,
+      x: _page.width * 0.1,
+      y: _page.height * 0.35,
+      width: _page.width * 0.8,
+      height: 200,
+      text: text,
+      isRtl: isRtl,
+      fontFamily: fontFamily,
+      fontSize: fontSize,
+      lineHeight: lineHeight,
+      textColor: textColor ??
+          (lightBg ? const Color(0xFF0F172A) : const Color(0xFFFFFFFF)),
+      textShadowColor: shadowColor ?? Colors.transparent,
+      textShadowBlur: shadowColor == null ? 0 : shadowBlur,
+      textShadowOffsetX: shadowOffsetX,
+      textShadowOffsetY: shadowOffsetY,
+    );
+    _clampLayerInPage(layer);
+    _pushUndoSnapshot(label: 'Add text');
+    setState(() {
+      _page.layers.add(layer);
+      _selectedLayerId = layer.id;
+      _textController.text = layer.text;
+      _inspectorTab = 0;
+      _sheetExpanded = true;
+      _sheetTall = false;
+    });
+    _scheduleAutosave();
+  }
+
+  /// "Make your own sticker": pick a photo, run the ML Kit BG remover,
+  /// then reopen the Add panel with the cutout under My stickers.
+  Future<void> _makeCutoutForStickers() async {
+    final picked = await _picker.pickImage(source: ImageSource.gallery);
+    if (picked == null) return;
+    final result = await removeBackgroundOffline(picked.path);
+    if (!mounted) return;
+    if (result == null || result.pngBytes == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No person found in this photo — try a portrait'),
+        ),
+      );
+      return;
+    }
+    await _showAddPanel(cutoutBytes: result.pngBytes!);
+  }
+
+  /// Persists a cutout PNG to `qalamix_stickers/` (My stickers).
+  Future<void> _saveStickerCutout(Uint8List bytes) async {
+    try {
+      final docsDir = await getApplicationDocumentsDirectory();
+      final dir = Directory(p.join(docsDir.path, 'qalamix_stickers'));
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final path = p.join(
+        dir.path,
+        'sticker_${DateTime.now().microsecondsSinceEpoch}.png',
+      );
+      await File(path).writeAsBytes(bytes);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Saved to My stickers')),
+      );
+    } catch (_) {}
+  }
+
+  /// Rail "Draw": freehand strokes on a blank canvas, rendered to a
+  /// transparent PNG and added as an image layer (the `.qalamix`
+  /// schema has no freehand/path layer kind, so no schema change).
+  Future<void> _openDrawPanel() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _panelBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.85,
+          child: DrawPanel(
+            onStrokesDone: (strokes) async {
+              Navigator.of(context).pop();
+              await _addStrokesAsImageLayer(strokes);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Renders strokes to a transparent PNG file and adds it as an
+  /// image layer (60% of the page width, centred).
+  Future<void> _addStrokesAsImageLayer(List<Stroke> strokes) async {
+    if (strokes.isEmpty) return;
+    final pngBytes = await _renderStrokesToPng(strokes);
+    if (pngBytes == null) return;
+    final docsDir = await getApplicationDocumentsDirectory();
+    final imgDir = Directory(p.join(docsDir.path, 'qalamix_images'));
+    if (!imgDir.existsSync()) imgDir.createSync(recursive: true);
+    final outPath = p.join(
+      imgDir.path,
+      'draw_${DateTime.now().microsecondsSinceEpoch}.png',
+    );
+    await File(outPath).writeAsBytes(pngBytes);
+    if (!mounted) return;
+    final w = _page.width * 0.6;
+    final layer = DesignLayer(
+      id: 'img_draw_${DateTime.now().microsecondsSinceEpoch}',
+      name: 'Drawing',
+      type: LayerType.image,
+      x: _page.width * 0.2,
+      y: _page.height * 0.3,
+      width: w,
+      height: w,
+      aspectLocked: false,
+      objectFit: BoxFit.contain,
+      localImagePath: outPath,
+    );
+    _clampLayerInPage(layer);
+    _pushUndoSnapshot(label: 'Add drawing');
+    setState(() {
+      _page.layers.add(layer);
+      _selectedLayerId = layer.id;
+      _inspectorTab = 1;
+      _sheetExpanded = true;
+      _sheetTall = false;
+    });
+    _scheduleAutosave();
+  }
+
+  /// Renders freehand strokes (fractional 0..1 points) to a transparent
+  /// 1080×1080 PNG with dart:ui, mirroring the panel's own painter.
+  /// Brush width is scaled ×2.5 so strokes keep the visual weight they
+  /// had on the ~400px-wide drawing panel.
+  Future<Uint8List?> _renderStrokesToPng(List<Stroke> strokes) async {
+    const size = 1080.0;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    for (final stroke in strokes) {
+      if (stroke.points.isEmpty) continue;
+      final paint = ui.Paint()
+        ..color = stroke.color
+        ..strokeWidth = stroke.width * 2.5
+        ..style = ui.PaintingStyle.stroke
+        ..strokeCap = ui.StrokeCap.round
+        ..strokeJoin = ui.StrokeJoin.round;
+      if (stroke.points.length == 1) {
+        canvas.drawCircle(
+          Offset(
+            stroke.points.first.dx * size,
+            stroke.points.first.dy * size,
+          ),
+          (stroke.width * 2.5) / 2,
+          ui.Paint()..color = stroke.color,
+        );
+        continue;
+      }
+      final path = ui.Path()
+        ..moveTo(
+          stroke.points.first.dx * size,
+          stroke.points.first.dy * size,
+        );
+      for (final pt in stroke.points.skip(1)) {
+        path.lineTo(pt.dx * size, pt.dy * size);
+      }
+      canvas.drawPath(path, paint);
+    }
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(1080, 1080);
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    return byteData?.buffer.asUint8List();
+  }
+
+  /// Rail "Size": the canvas-size presets live in the Design tab with
+  /// no layer selected — Size opens them.
+  void _openSizeTab() {
+    _selectLayer(null);
+    _selectInspectorTab(0);
+  }
+
+  /// Context toolbar + floating mini-toolbar actions (mockup screen ⑲).
+  /// Plain strings: text 'font'/'size'/'colour'/'bold'; photo 'crop'/
+  /// 'filter'/'bg_remove'/'erase'; pill 'duplicate'/'lock'/'delete'.
+  void _handleContextAction(String action) {
+    final layer = _activeLayer;
+    if (layer == null) return;
+    switch (action) {
+      case 'font':
+        if (layer.type == LayerType.text) {
+          unawaited(_openFontPickerForLayer(layer));
+        }
+        break;
+      case 'size':
+        _selectInspectorTab(0);
+        break;
+      case 'colour':
+        _selectInspectorTab(0);
+        break;
+      case 'bold':
+        if (layer.type == LayerType.text) {
+          _pushUndoSnapshot(label: 'Toggle bold');
+          setState(() {
+            layer.fontWeight = layer.fontWeight >= 680 ? 400 : 700;
+          });
+          _scheduleAutosave();
+        }
+        break;
+      case 'crop':
+        if (layer.type == LayerType.image) {
+          unawaited(_cropSelectedImage(layer));
+        }
+        break;
+      case 'filter':
+        _selectInspectorTab(2);
+        break;
+      case 'bg_remove':
+        unawaited(_runAiToolOnActiveImage(removeBackground: true));
+        break;
+      case 'erase':
+        if (layer.type == LayerType.image) {
+          unawaited(_openObjectEraserForLayer(layer));
+        }
+        break;
+      case 'duplicate':
+        _duplicateSelectedLayer();
+        break;
+      case 'lock':
+        _pushUndoSnapshot(label: layer.locked ? 'Unlock layer' : 'Lock layer');
+        setState(() => layer.locked = !layer.locked);
+        _scheduleAutosave();
+        break;
+      case 'delete':
+        unawaited(_deleteSelectedLayer());
+        break;
+    }
+  }
+
+  /// More sheet "Styles": one-tap Styles panel (mockup screen ㉒).
+  Future<void> _openStylesPanel() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _panelBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+          child: StylesPanel(
+            selectedName: _pendingStylePreset?.name,
+            onStyleSelected: (name) {
+              final preset = kStylePresets.firstWhere(
+                (preset) => preset.name == name,
+                orElse: () => kStylePresets.first,
+              );
+              Navigator.of(context).pop();
+              _applyStyleToProject(preset);
+            },
+            onShuffle: () {
+              final preset = (kStylePresets.toList()..shuffle()).first;
+              Navigator.of(context).pop();
+              _applyStyleToProject(preset);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Applies a style to the current project: accent colour on every
+  /// text layer, heading font only on layers whose text has no Urdu
+  /// script (Latin display fonts cannot render Nastaliq). Also
+  /// remembered as the pending style for the next text layer added.
+  void _applyStyleToProject(StylePreset preset) {
+    _pendingStylePreset = preset;
+    _pushUndoSnapshot(label: 'Apply style ${preset.name}');
+    setState(() {
+      for (final layer in _page.layers) {
+        if (layer.type != LayerType.text) continue;
+        layer.textColor = preset.accent;
+        if (!_containsUrdu(layer.text)) {
+          layer.fontFamily = preset.headingFontFamily;
+          layer.lineHeight = 1.35;
+        }
+      }
+    });
+    _scheduleAutosave();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Style applied: ${preset.name}')),
+    );
+  }
+
+  /// True when [text] contains any Arabic-script codepoint (U+0600–U+06FF).
+  bool _containsUrdu(String text) {
+    return text.runes.any((r) => r >= 0x0600 && r <= 0x06FF);
+  }
+
+  /// More sheet "Selective edits": points + 4 sliders + quick masks
+  /// (mockup screen ⑰). Values apply to the whole photo for now —
+  /// masked application needs pixel work (3 Dec); Sky / Background
+  /// quick masks are UI-only until then.
+  Future<void> _openSelectiveEdits() async {
+    final layer = _targetImageLayer();
+    if (layer == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Add a photo to the canvas first')),
+      );
+      return;
+    }
+    final path = _effectiveImagePath(layer);
+    final bytes =
+        path == null ? null : await File(path).readAsBytes();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _panelBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.85,
+          child: SelectiveEditsPanel(
+            imageBytes: bytes,
+            initialPoints: _selectiveMaskPoints,
+            onMaskChanged: (points) {
+              _selectiveMaskPoints = points;
+            },
+            onValuesChanged: (values) {
+              setState(() {
+                layer.filters = values.toFilterSettings();
+              });
+              _scheduleAutosave();
+            },
+            onQuickMaskSelected: (kind) {
+              if (kind == SelectiveMaskKind.sky ||
+                  kind == SelectiveMaskKind.background) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Sky / Background masks arrive with the 3 Dec build — values apply to the whole photo for now',
+                    ),
+                  ),
+                );
+              }
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// More sheet "Edit history": Versions (mockup screen ㉗). The stack
+  /// is session-only (the `.qalamix.json` schema has no history field).
+  /// Reopen restores the project as of that step; delete removes the
+  /// step and its snapshot; the eye toggle is display-only (a single
+  /// edit cannot be un-applied without recompute).
+  Future<void> _showEditStackSheet() async {
+    await showEditStack(
+      context,
+      steps: EditStackSheet.capped(_editSteps),
+      onReopen: (step) {
+        final i = _editSteps.indexOf(step);
+        if (i < 0) return;
+        // _undoStack[i] is the state BEFORE edit i, so the state as of
+        // edit i is the next snapshot (or the current project when this
+        // is the latest edit).
+        final target = (i + 1 < _undoStack.length)
+            ? _undoStack[i + 1]
+            : (_pageIndex, _project.encode());
+        Navigator.of(context).pop();
+        setState(() {
+          _undoStack.removeRange(i + 1, _undoStack.length);
+          _editSteps.removeRange(i + 1, _editSteps.length);
+          _redoStack.clear();
+          _redoSteps.clear();
+        });
+        _restoreEncodedSnapshot(target);
+      },
+      onDelete: (step) {
+        final i = _editSteps.indexOf(step);
+        if (i < 0) return;
+        setState(() {
+          _editSteps.removeAt(i);
+          if (i < _undoStack.length) _undoStack.removeAt(i);
+        });
+      },
+      onToggleVisibility: (step, enabled) {
+        final i = _editSteps.indexOf(step);
+        if (i < 0) return;
+        setState(() {
+          _editSteps[i] = step.copyWith(enabled: enabled);
+        });
+      },
+    );
+  }
+
+  /// The photo layer the AI tools act on: the selected image layer,
+  /// else the topmost image layer, else null.
+  DesignLayer? _targetImageLayer() {
+    final active = _activeLayer;
+    if (active != null && active.type == LayerType.image) return active;
+    for (final layer in _page.layers.reversed) {
+      if (layer.type == LayerType.image) return layer;
+    }
+    return null;
+  }
+
+  /// Project from the in-memory list by id, or null.
+  DesignProject? _projectById(String id) {
+    for (final proj in _projects) {
+      if (proj.id == id) return proj;
+    }
+    return null;
+  }
+
+  /// AI Tools "Enhance": previews + Amount + Save as Look + Copy edits
+  /// (mockup screen ㉓). Mode/amount are hints — the engine is a fixed
+  /// one-tap Enhance today, so Apply runs the real [_applyEnhance].
+  Future<void> _openEnhancePanel() async {
+    final layer = _targetImageLayer();
+    if (layer == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Add a photo to the canvas first')),
+      );
+      return;
+    }
+    final path = _effectiveImagePath(layer);
+    final bytes = path == null ? null : await File(path).readAsBytes();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _panelBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: EnhancePanel(
+          imageBytes: bytes,
+          onApplyEnhance: (mode, amount) async {
+            Navigator.of(context).pop();
+            await _applyEnhance(layer);
+          },
+          onSaveLook: (name) async {
+            final safe =
+                name.trim().replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+            if (safe.isEmpty) return;
+            await QalamixFlagStore.write(
+              'qalamix_look_$safe.json',
+              jsonEncode(layer.filters.toJson()),
+            );
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Look saved: $name')),
+            );
+          },
+          onCopyEdits: () {
+            _copiedFilters = layer.filters.copy();
+            Navigator.of(context).pop();
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Edits copied — paste them from Projects'),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  /// AI Tools "Remove Background": processing/result flow (mockup
+  /// screen ㉕) with the background-finish strip. Runs the ML Kit
+  /// remover first (HUD), then pushes the flow in its Result/Error
+  /// state — the flow itself never runs the removal.
+  Future<void> _openBgRemoverFlow() async {
+    final layer = _targetImageLayer();
+    if (layer == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Add a photo to the canvas first')),
+      );
+      return;
+    }
+    final srcPath = layer.enhancedPath ?? layer.localImagePath;
+    if (srcPath == null || !File(srcPath).existsSync()) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Add a photo to the canvas first')),
+      );
+      return;
+    }
+    final srcBytes = await File(srcPath).readAsBytes();
+    _showSaveHud(
+      phase: 'saving',
+      title: 'Removing Background...',
+      subtitle: layer.name,
+    );
+    final result = await removeBackgroundOffline(srcPath);
+    _scheduleHideSaveHud(0);
+    if (!mounted) return;
+    final failed = result == null ||
+        result.noPersonDetected ||
+        result.pngBytes == null;
+    await Navigator.of(context).push(
+      QalamixPageRoute(
+        page: BgRemoverFlow(
+          sourceBytes: srcBytes,
+          resultBytes: failed ? null : result.pngBytes,
+          isProcessing: false,
+          errorMessage: failed
+              ? 'No person found in this photo — Remove BG works on people and portraits. For logos & signatures, try Remove White BG.'
+              : null,
+          onCancel: () => Navigator.of(context).pop(),
+          onUse: (bytes) async {
+            Navigator.of(context).pop();
+            await _persistBgRemoval(layer, bytes, srcPath);
+          },
+          onSaveSticker: (bytes) async {
+            await _saveStickerCutout(bytes);
+          },
+          onRetry: () {
+            Navigator.of(context).pop();
+            unawaited(_openBgRemoverFlow());
+          },
+          backgroundFinishBuilder: (ctx, cutoutBytes) =>
+              BackgroundFinishStrip(
+            cutoutBytes: cutoutBytes,
+            initialFinish: _bgFinish,
+            onFinishChanged: (finish) {
+              _bgFinish = finish;
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Persists background-removal result bytes like
+  /// [_applyBackgroundRemoval] does (bgrem_*.png in `qalamix_images/`,
+  /// `backgroundRemovedPath`, save, hold-to-compare). Applies the chosen
+  /// background finish: transparent / white / amber tint are composited
+  /// with the `image` package; gradient / photo finishes and shadows
+  /// arrive with the 3 Dec build.
+  Future<void> _persistBgRemoval(
+    DesignLayer layer,
+    Uint8List pngBytes,
+    String srcPath,
+  ) async {
+    var outBytes = pngBytes;
+    final finish = _bgFinish.background;
+    if (finish != BackgroundChoice.transparent) {
+      if (finish == BackgroundChoice.gradient ||
+          finish == BackgroundChoice.photo) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Gradient / photo backgrounds arrive with the 3 Dec build — keeping transparent for now',
+              ),
+            ),
+          );
+        }
+      } else {
+        final cutout = img.decodeImage(pngBytes);
+        if (cutout != null) {
+          final bg = img.Image(width: cutout.width, height: cutout.height);
+          final fillColor = finish == BackgroundChoice.white
+              ? img.ColorRgb8(255, 255, 255)
+              : img.ColorRgb8(255, 246, 224);
+          img.fill(bg, color: fillColor);
+          img.compositeImage(bg, cutout);
+          outBytes = img.encodePng(bg);
+        }
+      }
+    }
+    final docsDir = await getApplicationDocumentsDirectory();
+    final imgDir = Directory(p.join(docsDir.path, 'qalamix_images'));
+    if (!imgDir.existsSync()) imgDir.createSync(recursive: true);
+    final outPath = p.join(
+      imgDir.path,
+      'bgrem_${DateTime.now().microsecondsSinceEpoch}.png',
+    );
+    await File(outPath).writeAsBytes(outBytes);
+    if (!mounted) return;
+    _pushUndoSnapshot(label: 'Remove background');
+    setState(() {
+      layer.backgroundRemovedPath = outPath;
+      _compareOriginalFile = File(srcPath);
+      _compareActive = true;
+    });
+    await _saveCurrentProject(showToast: false);
+    if (mounted) {
+      _showSaveHud(
+        phase: 'saved',
+        title: 'Background Removed',
+        subtitle: layer.name,
+      );
+      _scheduleHideSaveHud(1450);
+    }
+  }
+
+  /// After-export before/after share card (mockup screen ⑭): before =
+  /// the original photo, after = the exported file. Without a photo
+  /// layer it just shares the file directly.
+  Future<void> _showBeforeAfterShareCard(String exportedPath) async {
+    final layer = _targetImageLayer();
+    final beforePath = layer == null ? null : layer.localImagePath;
+    if (beforePath == null || !File(beforePath).existsSync()) {
+      await Share.shareXFiles([XFile(exportedPath)], text: _project.name);
+      return;
+    }
+    final beforeBytes = await File(beforePath).readAsBytes();
+    final afterBytes = await File(exportedPath).readAsBytes();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _panelBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+          child: BeforeAfterShareCard(
+            before: Image.memory(beforeBytes, fit: BoxFit.cover),
+            after: Image.memory(afterBytes, fit: BoxFit.cover),
+            onShare: () {
+              Navigator.of(context).pop();
+              unawaited(Share.shareXFiles(
+                [XFile(exportedPath)],
+                text: 'Made with Qalamix',
+              ));
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Projects multi-select "Batch edit" (mockup screen ⑳): preset +
+  /// resize + watermark choices collected by the sheet, then applied
+  /// to each selected project (max 10).
+  Future<void> _openBatchEdit() async {
+    final selected = _projects
+        .where((proj) => _selectedProjectIds.contains(proj.id))
+        .take(10)
+        .toList();
+    if (selected.isEmpty) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _panelBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: BatchEditSheet(
+          photos: selected
+              .map((proj) => BatchPhotoItem(
+                    id: proj.id,
+                    name: proj.name,
+                    thumbnailBytes: _projectThumbCache[proj.id],
+                  ))
+              .toList(),
+          onApply: (request) {
+            Navigator.of(context).pop();
+            unawaited(_applyBatchEdit(request));
+          },
+          onNeedsPro: () {
+            Navigator.of(context).pop();
+            _showProPaywall();
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Applies a batch request to the chosen projects, showing the live
+  /// export queue in the Projects tab. Watermark has no feature to
+  /// apply to yet — it is reported as skipped, not faked.
+  Future<void> _applyBatchEdit(BatchEditRequest request) async {
+    final ids = request.photoIds.take(10).toList();
+    setState(() {
+      _navIndex = 1;
+      _projectSelectMode = false;
+      _isBatchRunning = true;
+      _batchTotal = ids.length;
+      _batchDone = 0;
+    });
+    for (final id in ids) {
+      final proj = _projectById(id);
+      if (proj != null) {
+        await _applyBatchRequestToProject(proj, request);
+      }
+      if (!mounted) return;
+      setState(() => _batchDone++);
+    }
+    if (!mounted) return;
+    setState(() => _isBatchRunning = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          request.watermark
+              ? 'Batch done: ${ids.length} projects (watermark is not available yet — skipped)'
+              : 'Batch done: ${ids.length} projects',
+        ),
+      ),
+    );
+  }
+
+  /// Applies one batch request to one project (preset filters + resize
+  /// + optional real BG removal). Layers are clamped to the target
+  /// page inline — [_clampLayerInPage] only knows the current page.
+  Future<void> _applyBatchRequestToProject(
+    DesignProject proj,
+    BatchEditRequest request,
+  ) async {
+    final preset = _batchPresetFilters(request.preset);
+    final dims = _batchResizeDims(request.resize);
+    if (preset != null) {
+      for (final page in proj.pages) {
+        for (final layer in page.layers) {
+          if (layer.type == LayerType.image) {
+            layer.filters = preset.copy();
+          }
+        }
+      }
+    }
+    if (dims != null) {
+      for (final page in proj.pages) {
+        page.width = dims.$1;
+        page.height = dims.$2;
+        for (final layer in page.layers) {
+          if (layer.isCanvasBackground) continue;
+          layer.width =
+              layer.width.clamp(16.0, dims.$1 * 3).toDouble();
+          layer.height =
+              layer.height.clamp(16.0, dims.$2 * 3).toDouble();
+          layer.x = layer.x
+              .clamp(-(layer.width - 24), dims.$1 - 24)
+              .toDouble();
+          layer.y = layer.y
+              .clamp(-(layer.height - 24), dims.$2 - 24)
+              .toDouble();
+        }
+      }
+    }
+    if (request.preset == kBgRemoverPresetName) {
+      for (final page in proj.pages) {
+        for (final layer in page.layers) {
+          if (layer.type != LayerType.image) continue;
+          final src = layer.enhancedPath ?? layer.localImagePath;
+          if (src == null || !File(src).existsSync()) continue;
+          final result = await removeBackgroundOffline(src);
+          if (result?.pngBytes == null) continue;
+          final docsDir = await getApplicationDocumentsDirectory();
+          final imgDir = Directory(p.join(docsDir.path, 'qalamix_images'));
+          if (!imgDir.existsSync()) imgDir.createSync(recursive: true);
+          final outPath = p.join(
+            imgDir.path,
+            'bgrem_${DateTime.now().microsecondsSinceEpoch}.png',
+          );
+          await File(outPath).writeAsBytes(result!.pngBytes!);
+          layer.backgroundRemovedPath = outPath;
+        }
+      }
+    }
+    proj.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    await LocalProjectStore.instance.saveProject(proj);
+    final list = await LocalProjectStore.instance.loadAllProjects();
+    if (!mounted) return;
+    setState(() => _projects = list);
+    unawaited(_generateAndCacheProjectThumb(proj));
+  }
+
+  /// Batch preset name → filters. 'Remove BG' is handled separately
+  /// (real ML Kit run); 'No preset' → null (no change).
+  FilterSettings? _batchPresetFilters(String preset) {
+    switch (preset) {
+      case 'Warm Glow':
+        return FilterSettings(
+          brightness: 1.09,
+          contrast: 1.11,
+          saturate: 1.24,
+          sepia: 0.06,
+          softGlow: 68,
+          rosyTint: 40,
+          skinSmooth: 56,
+        );
+      case 'Vivid':
+        return FilterSettings(
+          brightness: 1.05,
+          contrast: 1.18,
+          saturate: 1.35,
+        );
+      case 'Soft Light':
+        return FilterSettings(
+          brightness: 1.08,
+          contrast: 1.02,
+          saturate: 1.1,
+          softGlow: 42,
+        );
+      case kBgRemoverPresetName:
+      case 'No preset':
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  /// Batch resize label → dimensions, or null to keep the size.
+  (double, double)? _batchResizeDims(String resize) {
+    switch (resize) {
+      case '9:16 Story':
+        return (1080, 1920);
+      case '1:1 Post':
+        return (1080, 1080);
+      case '4:5':
+        return (1080, 1350);
+      default:
+        return null;
+    }
+  }
+
+  /// Projects "Paste edits": applies the copied filters to every image
+  /// layer of each selected project.
+  Future<void> _pasteCopiedFiltersToSelected() async {
+    final filters = _copiedFilters;
+    if (filters == null || _selectedProjectIds.isEmpty) return;
+    final ids = _selectedProjectIds.toList();
+    var count = 0;
+    for (final id in ids) {
+      final proj = _projectById(id);
+      if (proj == null) continue;
+      for (final page in proj.pages) {
+        for (final layer in page.layers) {
+          if (layer.type == LayerType.image) {
+            layer.filters = filters.copy();
+          }
+        }
+      }
+      proj.updatedAt = DateTime.now().millisecondsSinceEpoch;
+      await LocalProjectStore.instance.saveProject(proj);
+      count++;
+    }
+    final list = await LocalProjectStore.instance.loadAllProjects();
+    if (!mounted) return;
+    setState(() {
+      _projects = list;
+      _projectSelectMode = false;
+      _selectedProjectIds.clear();
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Edits pasted to $count projects')),
+    );
+  }
+
+  /// Templates tab: card tap opens the detail screen (mockup screen ⑦)
+  /// with the sticky "Use this template" button. PRO templates show
+  /// the paywall first — none of the 12 placeholders is PRO yet, so
+  /// the gate is data-driven and currently never fires.
+  Future<void> _openTemplateDetail(String templateId) async {
+    final template = qalamixTemplateById(templateId);
+    if (template == null) return;
+    final data = TemplateDetailData(
+      id: template.id,
+      name: template.name,
+      size: template.size,
+      category: template.category,
+      base: template.base,
+      accent: template.accent,
+      urduText: template.urduWord ?? 'قلمکس',
+      related: qalamixTemplates
+          .where((t) =>
+              t.id != template.id && t.category == template.category)
+          .take(4)
+          .map((t) => TemplateDetailData(
+                id: t.id,
+                name: t.name,
+                size: t.size,
+                category: t.category,
+                base: t.base,
+                accent: t.accent,
+                urduText: t.urduWord ?? 'قلمکس',
+              ))
+          .toList(),
+    );
+    await Navigator.of(context).push(
+      QalamixPageRoute(
+        page: TemplateDetailScreen(
+          data: data,
+          onUseTemplate: (d) {
+            Navigator.of(context).pop();
+            unawaited(_useTemplate(d.id));
+          },
+          onStyleSelected: (styleName) {
+            final preset = kStylePresets.firstWhere(
+              (preset) => preset.name == styleName,
+              orElse: () => kStylePresets.first,
+            );
+            _pendingStylePreset = preset;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Style "$styleName" will apply to the text you add',
+                ),
+              ),
+            );
+          },
+          onRelatedTap: (related) {
+            Navigator.of(context).pop();
+            unawaited(_openTemplateDetail(related.id));
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _railItem({
-    required IconData icon,
+    required String glyph,
     required String label,
     required bool selected,
     required VoidCallback onTap,
@@ -3705,7 +5690,7 @@ class _StudioScreenState extends State<StudioScreen>
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 6),
           decoration: BoxDecoration(
-            color: selected ? _amberTintBg : Colors.transparent,
+            color: Colors.transparent,
             borderRadius: BorderRadius.circular(12),
           ),
           child: Column(
@@ -3714,7 +5699,26 @@ class _StudioScreenState extends State<StudioScreen>
               Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  Icon(icon, size: 22, color: color),
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? _amber
+                          : (_isDark
+                              ? const Color(0xFF1C1917)
+                              : const Color(0xFFFFF7ED)),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      glyph,
+                      style: TextStyle(
+                        fontSize: 17,
+                        color: selected ? Colors.white : _textColor,
+                      ),
+                    ),
+                  ),
                   if (badge != null)
                     Positioned(
                       right: -8,
@@ -3756,66 +5760,39 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
-  /// Grade 1: "Add" rail action — one sheet for Add Text / Add Photo /
-  /// Add Shape, reusing the existing add flows. Nothing new is created
-  /// here; the three actions already existed in the quick strip.
-  Future<void> _openAddSheet() async {
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: _cardBg,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 12),
-            Container(
-              width: 48,
-              height: 5,
-              decoration: BoxDecoration(
-                color: _mutedColor.withOpacity(0.35),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Add to canvas',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 8),
-            ListTile(
-              leading: const Icon(Icons.title_rounded),
-              title: const Text('Add Text'),
-              subtitle: const Text('Type in Urdu or English'),
-              onTap: () => Navigator.pop(ctx, 'text'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.add_photo_alternate_outlined),
-              title: const Text('Add Photo'),
-              subtitle: const Text('Overlay an image from your gallery'),
-              onTap: () => Navigator.pop(ctx, 'photo'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.category_outlined),
-              title: const Text('Add Shape'),
-              subtitle: const Text('Rectangle, circle, arrow and more'),
-              onTap: () => Navigator.pop(ctx, 'shape'),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
-    if (choice == null || !mounted) return;
-    if (choice == 'text') {
-      _addTextLayer();
-    } else if (choice == 'photo') {
-      await _addOverlayImage();
-    } else if (choice == 'shape') {
-      _openShapePickerSheet();
+  /// "Add" sheet — Add Text / Add Photo / Add Shape, reusing the
+  /// The image the canvas currently shows for a layer: background-removed
+  /// wins over enhanced, which wins over the original file.
+  String? _effectiveImagePath(DesignLayer layer) {
+    return layer.backgroundRemovedPath ??
+        layer.enhancedPath ??
+        layer.localImagePath;
+  }
+
+  /// Matches the current filters against the inspector's preset list
+  /// (the same comparison the old ChoiceChips used) so the Effects
+  /// panel can show which preset is active.
+  String _matchEffectPresetName(
+    DesignLayer targetImg,
+    List<(String, FilterSettings)> presets,
+  ) {
+    for (final entry in presets) {
+      final preset = entry.$2;
+      final match = preset.guilloche
+          ? targetImg.filters.guilloche
+          : (!targetImg.filters.guilloche &&
+              (targetImg.filters.brightness - preset.brightness).abs() <
+                  0.02 &&
+              (targetImg.filters.contrast - preset.contrast).abs() < 0.02 &&
+              (targetImg.filters.sepia - preset.sepia).abs() < 0.02 &&
+              (targetImg.filters.portraitBlur - preset.portraitBlur).abs() <
+                  2.0 &&
+              (targetImg.filters.softGlow - preset.softGlow).abs() < 2.0 &&
+              (targetImg.filters.rosyTint - preset.rosyTint).abs() < 2.0 &&
+              targetImg.filters.blackAndWhite == preset.blackAndWhite);
+      if (match) return entry.$1;
     }
+    return 'Original';
   }
 
   Widget _buildInspectorBody(DesignLayer? layer) {
@@ -4509,104 +6486,52 @@ class _StudioScreenState extends State<StudioScreen>
             ),
           ],
           const SizedBox(height: 10),
-          Text('Studio Effects',
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
-          const SizedBox(height: 6),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: effectPresets.map((entry) {
-                final label = entry.$1;
-                final preset = entry.$2;
-                final active = preset.guilloche
-                    ? targetImg.filters.guilloche
-                    : (!targetImg.filters.guilloche &&
-                        (targetImg.filters.brightness - preset.brightness)
-                                .abs() <
-                            0.02 &&
-                        (targetImg.filters.contrast - preset.contrast).abs() <
-                            0.02 &&
-                        (targetImg.filters.sepia - preset.sepia).abs() < 0.02 &&
-                        (targetImg.filters.portraitBlur - preset.portraitBlur)
-                                .abs() <
-                            2.0 &&
-                        (targetImg.filters.softGlow - preset.softGlow).abs() <
-                            2.0 &&
-                        (targetImg.filters.rosyTint - preset.rosyTint).abs() <
-                            2.0 &&
-                        targetImg.filters.blackAndWhite ==
-                            preset.blackAndWhite);
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    label: Text(label,
-                        style: TextStyle(
-                            fontSize: 12,
-                            fontWeight:
-                                active ? FontWeight.w700 : FontWeight.w600)),
-                    selected: active,
-                    selectedColor: _amberTintBg,
-                    backgroundColor: _chipBg,
-                    checkmarkColor: _accentText,
-                    side: BorderSide(
-                        color: active ? _amberTintBorder : _borderColor),
-                    labelStyle:
-                        TextStyle(color: active ? _accentText : _textColor),
-                    onSelected: (_) {
-                      _pushUndoSnapshot();
-                      setState(() {
-                        targetImg.filters = preset.copy();
-                        if (!preset.guilloche) {
-                          targetImg.processedGuillocheBytes = null;
-                        }
-                      });
-                      if (preset.guilloche) {
-                        _applyGuillocheBlend(targetImg);
-                      } else {
-                        _scheduleAutosave();
-                      }
-                    },
-                  ),
-                );
-              }).toList(),
-            ),
+          // Mockup Effects panel (screen ⑪): category chips, live
+          // thumbnails, Intensity slider, "+ Import LUT (.cube)" tile.
+          // Same 15 presets as the old chips; the Guilloche preset is
+          // still reachable via the Guilloche toggle above.
+          EffectsPanel(
+            photo: _effectiveImagePath(targetImg) == null
+                ? null
+                : FileImage(File(_effectiveImagePath(targetImg)!)),
+            initialEffectName:
+                _matchEffectPresetName(targetImg, effectPresets),
+            onEffectChanged: (selection) {
+              _pushUndoSnapshot(label: 'Apply effect');
+              setState(() {
+                targetImg.filters = selection.settings;
+                targetImg.processedGuillocheBytes = null;
+              });
+              _scheduleAutosave();
+            },
           ),
           const SizedBox(height: 8),
-          _sliderRow(
-            'Brightness',
-            targetImg.filters.brightness * 100,
-            50,
-            160,
-            (v) => setState(() => targetImg.filters.brightness = v / 100.0),
-            onChangeEnd: (_) => _scheduleAutosave(),
-          ),
-          _sliderRow(
-            'Contrast',
-            targetImg.filters.contrast * 100,
-            50,
-            180,
-            (v) => setState(() => targetImg.filters.contrast = v / 100.0),
-            onChangeEnd: (_) => _scheduleAutosave(),
-          ),
-          _sliderRow(
-            'Saturation',
-            targetImg.filters.saturate * 100,
-            0,
-            200,
-            (v) => setState(() {
-              targetImg.filters.saturate = v / 100.0;
-              if (v > 5) targetImg.filters.blackAndWhite = false;
-            }),
-            onChangeEnd: (_) => _scheduleAutosave(),
-          ),
-          _sliderRow(
-            'Warmth / Sepia',
-            targetImg.filters.sepia * 100,
-            0,
-            100,
-            (v) => setState(() => targetImg.filters.sepia = v / 100.0),
-            onChangeEnd: (_) => _scheduleAutosave(),
+          // Mockup Adjust panel (screen ⑩): 7 chips + centre-zero slider
+          // + value badge + Reset. Replaces the four core sliders;
+          // Portrait Blur / Soft Glow / Pink Haze / Skin Smooth stay
+          // below as before. Highlights / Shadows / Sharpness have no
+          // backing field in FilterSettings yet, so the panel stores
+          // them and toFilterSettings ignores them (3 Dec pixel work).
+          AdjustPanel(
+            values: AdjustPanel.fromFilterSettings(targetImg.filters),
+            onChanged: (values) {
+              setState(() {
+                targetImg.filters =
+                    AdjustPanel.toFilterSettings(values);
+              });
+              _scheduleAutosave();
+            },
+            onReset: () {
+              _pushUndoSnapshot(label: 'Reset adjustments');
+              setState(() {
+                targetImg.filters = targetImg.filters.copy()
+                  ..brightness = 1.0
+                  ..contrast = 1.0
+                  ..saturate = 1.0
+                  ..sepia = 0.0;
+              });
+              _scheduleAutosave();
+            },
           ),
           _sliderRow(
             'Portrait Blur V3',
@@ -5202,6 +7127,32 @@ class _StudioScreenState extends State<StudioScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildSelectedLayerActionBar(layer),
+          // Mockup Roman→Urdu live conversion (3-way toggle: Roman /
+          // Urdu / English). In Roman mode the panel reports converted
+          // Urdu text; the layer switches to Nastaliq (line-height 2.3,
+          // Nastaliq-safe) when Urdu is produced. The plain field below
+          // stays as the direct editor and mirrors the converted text.
+          RomanUrduTextPanel(
+            key: ValueKey('ru_${layer.id}'),
+            initialText: layer.text,
+            initialScript: layer.isRtl
+                ? RomanUrduScript.urdu
+                : RomanUrduScript.english,
+            onTextChanged: (text, script) {
+              setState(() {
+                layer.text = text;
+                layer.isRtl = script == 'urdu';
+                if (script == 'urdu' &&
+                    layer.fontFamily != 'NotoNastaliqUrdu') {
+                  layer.fontFamily = 'NotoNastaliqUrdu';
+                  layer.lineHeight = 2.3;
+                }
+                _textController.text = text;
+              });
+              _scheduleAutosave();
+            },
+          ),
+          const SizedBox(height: 10),
           TextField(
             controller: _textController,
             textDirection: layer.isRtl ? TextDirection.rtl : TextDirection.ltr,
@@ -5248,10 +7199,10 @@ class _StudioScreenState extends State<StudioScreen>
                   minimumSize: Size.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                onPressed: _openFontsLibrarySheet,
+                onPressed: () => _openFontPickerForLayer(layer),
                 icon: Icon(Icons.font_download_outlined,
                     size: 15, color: _accentText),
-                label: Text('Fonts Library (.TTF)',
+                label: Text('Font Picker',
                     style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,
@@ -5263,7 +7214,8 @@ class _StudioScreenState extends State<StudioScreen>
           Wrap(
             spacing: 6,
             runSpacing: 6,
-            children: fontItems.map((f) {
+            children: [
+              ...fontItems.map((f) {
               return _choicePill(
                 label: f.$2,
                 fontFamily: f.$1,
@@ -5279,7 +7231,13 @@ class _StudioScreenState extends State<StudioScreen>
                   _scheduleAutosave();
                 },
               );
-            }).toList(),
+            }),
+            _choicePill(
+              label: '+ Install .TTF',
+              selected: false,
+              onTap: _openFontsLibrarySheet,
+            ),
+          ],
           ),
           const SizedBox(height: 8),
           Row(
@@ -6955,8 +8913,7 @@ class _StudioScreenState extends State<StudioScreen>
           _project = tpl;
           _pageIndex = 0;
           _selectedLayerId = null;
-          _undoStack.clear();
-          _redoStack.clear();
+          _clearUndoHistory();
         });
         _enterStudio();
       },
@@ -7467,8 +9424,7 @@ class _StudioScreenState extends State<StudioScreen>
             _project = imported;
             _pageIndex = 0;
             _selectedLayerId = null;
-            _undoStack.clear();
-            _redoStack.clear();
+            _clearUndoHistory();
           });
           await _rehydrateProjectFilters(imported);
           if (mounted) _enterStudio();
@@ -7680,8 +9636,7 @@ class _StudioScreenState extends State<StudioScreen>
           _inspectorTab = 2;
           _sheetExpanded = true;
           _sheetTall = false;
-          _undoStack.clear();
-          _redoStack.clear();
+          _clearUndoHistory();
           _studioEntrySnapshot = (0, fresh.encode());
           _inStudio = true;
         });
@@ -7866,8 +9821,7 @@ class _StudioScreenState extends State<StudioScreen>
           _sheetExpanded = _sheetExpandedOnStudioEntry();
           _sheetUserCollapsed = false;
           _sheetTall = false;
-          _undoStack.clear();
-          _redoStack.clear();
+          _clearUndoHistory();
           _studioEntrySnapshot = (0, fresh.encode());
           _inStudio = true;
         });
@@ -7882,22 +9836,50 @@ class _StudioScreenState extends State<StudioScreen>
     return QalamixHomeScreen(
       projects: _projects,
       thumbnailFor: (proj) => _projectThumbCache[proj.id],
+      formatRelativeDay: _relativeDay,
       onCreate: _createNewProject,
       onRemoveBackground: () => _openPhotoWithAiTool(removeBackground: true),
       onEnhance: () => _openPhotoWithAiTool(removeBackground: false),
-      onOpenTemplates: () => setState(() => _navIndex = 1),
+      onOpenTemplates: () => setState(() => _navIndex = 3),
       onUseTemplate: _useTemplate,
       onOpenProject: _openExistingProject,
-      onSeeAllProjects: () => setState(() => _navIndex = 3),
+      onSeeAllProjects: () => setState(() => _navIndex = 1),
       onOpenDocsTools: () => setState(() {
         _navIndex = 4;
         _docsTool = null;
       }),
+      onObjectEraser: _openObjectEraser,
+      onFontPicker: _openFontPickerForHome,
+      onNotificationsTap: () {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('You\u2019re all caught up — no new notifications'),
+          ),
+        );
+      },
+      onLearnTap: (title) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Learn: $title — watch @qalamixapp Shorts on YouTube',
+            ),
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      },
+      onSeeSample: _openSampleDesign,
+      onRenameProject: _renameProjectDialog,
+      onDuplicateProject: (proj) => unawaited(_duplicateProject(proj)),
+      onExportProject: _shareProjectFile,
+      onDeleteProject: _confirmDeleteProject,
     );
   }
 
   Widget _buildTemplatesView() {
-    return QalamixTemplatesScreen(onUseTemplate: _useTemplate);
+    return QalamixTemplatesScreen(
+      onUseTemplate: _useTemplate,
+      onOpenTemplate: _openTemplateDetail,
+    );
   }
 
   Widget _buildDocsToolsView() {
@@ -7911,6 +9893,23 @@ class _StudioScreenState extends State<StudioScreen>
       onFill: () => _openDocsTool('fill'),
       onSignSeal: () => _openDocsTool('sign'),
       onDocuments: () => _openDocsTool('docs'),
+      onProTap: _showProPaywall,
+      onSettings: _openSettingsScreen,
+      onHelp: _showQuickTourSheet,
+      themeMode: appThemeMode,
+      onThemeModeChanged: (mode) {
+        appThemeMode.value = mode;
+        unawaited(saveAppThemeMode(mode));
+      },
+      trueBlackMode: appTrueBlackMode,
+      onTrueBlackChanged: (next) {
+        appTrueBlackMode.value = next;
+        unawaited(saveAppTrueBlackMode(next));
+        if (next && appThemeMode.value == ThemeMode.light) {
+          appThemeMode.value = ThemeMode.dark;
+          unawaited(saveAppThemeMode(ThemeMode.dark));
+        }
+      },
     );
   }
 
@@ -7925,8 +9924,9 @@ class _StudioScreenState extends State<StudioScreen>
       _project = proj;
       _pageIndex = 0;
       _selectedLayerId = null;
-      _undoStack.clear();
-      _redoStack.clear();
+      _clearUndoHistory();
+      _compareActive = false;
+      _compareOriginalFile = null;
       _studioEntrySnapshot = (0, proj.encode());
       _inStudio = true;
       _sheetExpanded = _sheetExpandedOnStudioEntry();
@@ -7940,24 +9940,10 @@ class _StudioScreenState extends State<StudioScreen>
   /// after the template and opens it in the Studio. Template content
   /// (real designs) comes later; the placeholder only starts the flow.
   Future<void> _useTemplate(String templateId) async {
-    const names = {
-      'eid-post': 'Eid Post',
-      'shaadi-card': 'Shaadi Card',
-      'sale-poster': 'Sale Poster',
-      'birthday-card': 'Birthday Card',
-      'urdu-quote': 'Urdu Quote',
-      'business-card': 'Business Card',
-      'ramadan-kareem': 'Ramadan Kareem',
-      'mehndi-night': 'Mehndi Night',
-      'motivational-quote': 'Motivational Quote',
-      'birthday-invite': 'Birthday Invite',
-      'cv-modern': 'CV Modern',
-      'cv-simple': 'CV Simple',
-    };
     final now = DateTime.now().millisecondsSinceEpoch;
     final fresh = DesignProject(
       id: 'proj_tpl_$now',
-      name: names[templateId] ?? 'Template Design',
+      name: qalamixTemplateById(templateId)?.name ?? 'Template Design',
       updatedAt: now,
       pages: [
         DocumentPage(
@@ -7982,8 +9968,9 @@ class _StudioScreenState extends State<StudioScreen>
       _sheetExpanded = _sheetExpandedOnStudioEntry();
       _sheetTall = false;
       _sheetUserCollapsed = false;
-      _undoStack.clear();
-      _redoStack.clear();
+      _clearUndoHistory();
+      _compareActive = false;
+      _compareOriginalFile = null;
       _studioEntrySnapshot = (0, fresh.encode());
       _inStudio = true;
     });
@@ -8043,8 +10030,9 @@ class _StudioScreenState extends State<StudioScreen>
       _inspectorTab = 1;
       _sheetExpanded = false;
       _sheetTall = false;
-      _undoStack.clear();
-      _redoStack.clear();
+      _clearUndoHistory();
+      _compareActive = false;
+      _compareOriginalFile = null;
       _studioEntrySnapshot = (0, fresh.encode());
       _inStudio = true;
     });
@@ -8060,99 +10048,127 @@ class _StudioScreenState extends State<StudioScreen>
     }
   }
 
+  /// Mockup screen ③: "My Projects" header + ＋ button, search with
+  /// clear, sort chips, and a 2-column grid of cards (thumbnail 92px,
+  /// name 12px, meta "Today • 1080 × 1080" from the project's real
+  /// first-page size). New Project lives in the header ＋ and the Create
+  /// action; Import .qalamix moved to the More sheet.
   Widget _buildProjectsView() {
+    final query = _projectSearchQuery.trim();
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 700),
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            Row(
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Offline Projects',
-                              style: TextStyle(
-                                  fontSize: 22, fontWeight: FontWeight.w800)),
-                          Text(
-                              '${_projects.length} saved locally · Tap a project to edit in Studio',
-                              style: TextStyle(fontSize: 12, color: _subColor)),
-                        ],
-                      ),
-                    ),
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        side: BorderSide(color: _borderColor),
-                        foregroundColor: _textColor,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 8),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10)),
-                      ),
-                      onPressed: () => _enterStudio(),
-                      icon: const Icon(Icons.brush_outlined, size: 16),
-                      label: const Text('Open Studio',
-                          style: TextStyle(
-                              fontSize: 12.5, fontWeight: FontWeight.w700)),
-                    ),
-                  ],
+                const Expanded(
+                  child: Text(
+                    'My Projects',
+                    style:
+                        TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                  ),
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: _inkPrimary,
-                          foregroundColor: _onInkPrimary,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(11)),
-                        ),
-                        onPressed: _createNewProject,
-                        icon: Icon(Icons.add_rounded,
-                            size: 18, color: _brandNibOnInk),
-                        label: const Text('New Project',
-                            style: TextStyle(fontWeight: FontWeight.w700)),
-                      ),
+                InkWell(
+                  onTap: _createNewProject,
+                  borderRadius: BorderRadius.circular(18),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF78716C).withOpacity(0.12),
+                      shape: BoxShape.circle,
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          side: BorderSide(color: _amber.withOpacity(0.7)),
-                          foregroundColor: _accentText,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(11)),
-                        ),
-                        onPressed: _importProjectFile,
-                        icon: const Icon(Icons.file_open_outlined, size: 18),
-                        label: const Text('Import .qalamix',
-                            style: TextStyle(fontWeight: FontWeight.w700)),
-                      ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      Icons.add_rounded,
+                      size: 20,
+                      color: _textColor,
                     ),
-                  ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                InkWell(
+                  onTap: () => setState(() {
+                    _projectSelectMode = !_projectSelectMode;
+                    if (!_projectSelectMode) _selectedProjectIds.clear();
+                  }),
+                  borderRadius: BorderRadius.circular(18),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: _projectSelectMode
+                          ? _amber
+                          : const Color(0xFF78716C).withOpacity(0.12),
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      Icons.checklist_rounded,
+                      size: 20,
+                      color:
+                          _projectSelectMode ? Colors.white : _textColor,
+                    ),
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 18),
-            Text(
-              'Saved Projects (${_projects.length})',
-              style: TextStyle(
-                  fontSize: 14, fontWeight: FontWeight.w800, color: _textColor),
-            ),
             const SizedBox(height: 10),
+            if (_projectSelectMode) ...[
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: _amberTintBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: _amberTintBorder),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${_selectedProjectIds.length} selected',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: _accentText,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _selectedProjectIds.isEmpty
+                          ? null
+                          : _openBatchEdit,
+                      child: const Text('Batch edit'),
+                    ),
+                    PasteEditsButton(
+                      enabled: _copiedFilters != null &&
+                          _selectedProjectIds.isNotEmpty,
+                      onPasteEdits: _pasteCopiedFiltersToSelected,
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _projectSelectMode = false;
+                        _selectedProjectIds.clear();
+                      }),
+                      child: const Text('Done'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            if (_isBatchRunning) ...[
+              ExportQueueRow(done: _batchDone, total: _batchTotal),
+              const SizedBox(height: 10),
+            ],
             TextField(
               controller: _projectSearchController,
               onChanged: (v) => setState(() => _projectSearchQuery = v),
               decoration: InputDecoration(
-                hintText: 'Search projects...',
+                hintText: 'Search projects…',
                 prefixIcon: const Icon(Icons.search_rounded, size: 18),
                 suffixIcon: _projectSearchQuery.isEmpty
                     ? null
@@ -8167,398 +10183,345 @@ class _StudioScreenState extends State<StudioScreen>
                 filled: true,
                 fillColor: _inputBg,
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(14),
                   borderSide: BorderSide(color: _borderColor),
                 ),
                 enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(14),
                   borderSide: BorderSide(color: _borderColor),
                 ),
                 focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(14),
                   borderSide: BorderSide(color: _amber),
                 ),
                 contentPadding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               ),
             ),
-            const SizedBox(height: 10),
-            if (_projects.isEmpty && _projectSearchQuery.trim().isEmpty)
-              Container(
-                width: double.infinity,
-                margin: const EdgeInsets.only(top: 6),
-                padding: const EdgeInsets.fromLTRB(20, 24, 20, 22),
-                decoration: BoxDecoration(
-                  color: _cardBg,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: _borderColor),
-                ),
-                child: Column(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: _amberTintBg,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(Icons.design_services_outlined,
-                          size: 30, color: _accentText),
-                    ),
-                    const SizedBox(height: 14),
-                    const Text(
-                      'Apna pehla design banao',
-                      textAlign: TextAlign.center,
-                      style:
-                          TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'New Project se shuru karo — text, photo aur layers add karo',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          fontSize: 13, color: _subColor, height: 1.4),
-                    ),
-                    const SizedBox(height: 16),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _inkPrimary,
-                        foregroundColor: _onInkPrimary,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 20, vertical: 12),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(11)),
-                      ),
-                      onPressed: _createNewProject,
-                      icon: Icon(Icons.add_rounded,
-                          size: 18, color: _brandNibOnInk),
-                      label: const Text('New Project',
-                          style: TextStyle(fontWeight: FontWeight.w700)),
-                    ),
-                  ],
-                ),
-              ),
-            if (_projects.isNotEmpty)
-              Row(
-                children: [
-                  Icon(Icons.sort_rounded, size: 16, color: _subColor),
-                  const SizedBox(width: 6),
-                  Text('Sort:',
-                      style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: _subColor)),
-                  const SizedBox(width: 4),
-                  PopupMenuButton<String>(
-                    tooltip: 'Sort projects',
-                    padding: EdgeInsets.zero,
-                    onSelected: (v) => setState(() => _projectSort = v),
-                    itemBuilder: (ctx) => const [
-                      PopupMenuItem(value: 'newest', child: Text('Newest')),
-                      PopupMenuItem(value: 'oldest', child: Text('Oldest')),
-                      PopupMenuItem(value: 'name', child: Text('Name (A–Z)')),
-                    ],
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: _chipBg,
-                        borderRadius: BorderRadius.circular(9),
-                        border: Border.all(color: _borderColor),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            _projectSort == 'oldest'
-                                ? 'Oldest'
-                                : (_projectSort == 'name'
-                                    ? 'Name (A–Z)'
-                                    : 'Newest'),
-                            style: const TextStyle(
-                                fontSize: 12.5, fontWeight: FontWeight.w700),
-                          ),
-                          const SizedBox(width: 4),
-                          const Icon(Icons.arrow_drop_down_rounded, size: 18),
-                        ],
-                      ),
-                    ),
+            if (_projects.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              _buildProjectSortChips(),
+              const SizedBox(height: 12),
+              if (_filteredProjects.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    'No projects match "$_projectSearchQuery".',
+                    style: TextStyle(fontSize: 13, color: _subColor),
                   ),
-                ],
-              ),
-            if (_projects.isNotEmpty) const SizedBox(height: 10),
-            if (_filteredProjects.isEmpty && _projects.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  'No projects match "$_projectSearchQuery".',
-                  style: TextStyle(fontSize: 13, color: _subColor),
+                )
+              else
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate:
+                      const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    // Fixed card height: 92px thumbnail + info row.
+                    mainAxisExtent: 152,
+                  ),
+                  itemCount: _filteredProjects.length,
+                  itemBuilder: (context, index) =>
+                      _buildProjectGridCard(_filteredProjects[index]),
                 ),
-              ),
-            ..._filteredProjects.map((proj) {
-              final isCurrent = proj.id == _project.id;
-              final thumbBytes = _projectThumbCache[proj.id];
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: InkWell(
-                  onTap: () async {
-                    setState(() {
-                      _project = proj;
-                      _pageIndex = 0;
-                      _selectedLayerId = null;
-                      _undoStack.clear();
-                      _redoStack.clear();
-                      _studioEntrySnapshot = (0, proj.encode());
-                      _inStudio = true;
-                      _sheetExpanded = _sheetExpandedOnStudioEntry();
-                      _sheetTall = false;
-                      _sheetUserCollapsed = false;
-                    });
-                    await _rehydrateProjectFilters(proj);
-                  },
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: _cardBg,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: isCurrent ? _brandNib : _borderColor,
-                        width: isCurrent ? 1.5 : 1,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 52,
-                              height: 58,
-                              decoration: BoxDecoration(
-                                color: _amberTintBg,
-                                borderRadius: BorderRadius.circular(11),
-                                border: Border.all(
-                                  color:
-                                      isCurrent ? _brandNib : _amberTintBorder,
-                                  width: isCurrent ? 1.5 : 1,
-                                ),
-                              ),
-                              clipBehavior: Clip.antiAlias,
-                              child: thumbBytes != null
-                                  ? Image.memory(
-                                      thumbBytes,
-                                      fit: BoxFit.cover,
-                                      gaplessPlayback: true,
-                                    )
-                                  : Icon(
-                                      isCurrent
-                                          ? Icons.layers_rounded
-                                          : Icons.folder_open_rounded,
-                                      color: _accentText,
-                                      size: 22,
-                                    ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    proj.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700,
-                                        color: _textColor),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Row(
-                                    children: [
-                                      if (isCurrent) ...[
-                                        Container(
-                                          width: 6,
-                                          height: 6,
-                                          margin:
-                                              const EdgeInsets.only(right: 5),
-                                          decoration: BoxDecoration(
-                                              color: _brandNibInk,
-                                              shape: BoxShape.circle),
-                                        ),
-                                        Text(
-                                          'Active · ',
-                                          style: TextStyle(
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: _brandNibInk),
-                                        ),
-                                      ],
-                                      Flexible(
-                                        child: Text(
-                                          '${proj.pages.length} ${proj.pages.length == 1 ? 'page' : 'pages'} · Offline',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                              fontSize: 11.5, color: _subColor),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    _formatUpdatedTime(proj.updatedAt),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        fontSize: 11, color: _mutedColor),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            _compactLayerIcon(
-                                Icons.edit_outlined,
-                                'Rename Project',
-                                () => _renameProjectDialog(proj)),
-                            _compactLayerIcon(
-                              Icons.delete_outline_rounded,
-                              'Delete Project',
-                              () => _confirmDeleteProject(proj),
-                              color: Colors.redAccent,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 11),
-                        Divider(height: 1, thickness: 1, color: _borderColor),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: InkWell(
-                                onTap: () async {
-                                  setState(() {
-                                    _project = proj;
-                                    _pageIndex = 0;
-                                    _selectedLayerId = null;
-                                    _undoStack.clear();
-                                    _redoStack.clear();
-                                    _studioEntrySnapshot = (0, proj.encode());
-                                    _inStudio = true;
-                                    _sheetExpanded =
-                                        _sheetExpandedOnStudioEntry();
-                                    _sheetTall = false;
-                                    _sheetUserCollapsed = false;
-                                  });
-                                  await _rehydrateProjectFilters(proj);
-                                },
-                                borderRadius: BorderRadius.circular(10),
-                                child: Container(
-                                  height: 36,
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 12),
-                                  decoration: BoxDecoration(
-                                    color: _inkPrimary,
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(Icons.brush_outlined,
-                                          size: 15, color: _brandNibOnInk),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        isCurrent ? 'Open Studio' : 'Open',
-                                        style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                            color: _onInkPrimary),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            InkWell(
-                              onTap: () => _shareProjectFile(proj),
-                              borderRadius: BorderRadius.circular(10),
-                              child: Container(
-                                height: 36,
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 12),
-                                decoration: BoxDecoration(
-                                  color: _shareSkyBg,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: _shareSkyBorder),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.share_outlined,
-                                        size: 15, color: _shareSky),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      'Share',
-                                      style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: _shareSky),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            InkWell(
-                              onTap: () async {
-                                final dup = DesignProject.decode(proj.encode());
-                                dup.id =
-                                    'proj_dup_${DateTime.now().millisecondsSinceEpoch}';
-                                dup.name = '${proj.name} (Copy)';
-                                dup.updatedAt =
-                                    DateTime.now().millisecondsSinceEpoch;
-                                await _runWithSavingHud(
-                                  savingTitle: 'Duplicating Project...',
-                                  savingSubtitle: dup.name,
-                                  savedTitle: 'Project Duplicated',
-                                  savedSubtitle: dup.name,
-                                  action: () async {
-                                    await LocalProjectStore.instance
-                                        .saveProject(dup);
-                                    final list = await LocalProjectStore
-                                        .instance
-                                        .loadAllProjects();
-                                    if (mounted)
-                                      setState(() => _projects = list);
-                                  },
-                                );
-                              },
-                              borderRadius: BorderRadius.circular(10),
-                              child: Container(
-                                height: 36,
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 10),
-                                decoration: BoxDecoration(
-                                  color: _chipBg,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: _borderColor),
-                                ),
-                                child: Icon(Icons.copy_rounded,
-                                    size: 15, color: _subColor),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
+            ] else ...[
+              const SizedBox(height: 12),
+              if (query.isEmpty)
+                _buildProjectsEmptyState()
+              else
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    'No projects match "$_projectSearchQuery".',
+                    style: TextStyle(fontSize: 13, color: _subColor),
                   ),
                 ),
-              );
-            }),
+            ],
             const SizedBox(height: 18),
             _buildProjectsPhotoEffectsSection(),
           ],
         ),
       ),
+    );
+  }
+
+  /// Mockup sort chips: selected = amber bg + white text.
+  Widget _buildProjectSortChips() {
+    const sorts = <(String, String)>[
+      ('newest', 'Newest first'),
+      ('name', 'Name A–Z'),
+      ('oldest', 'Oldest'),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (int i = 0; i < sorts.length; i++) ...[
+            if (i > 0) const SizedBox(width: 6),
+            InkWell(
+              onTap: () => setState(() => _projectSort = sorts[i].$1),
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(
+                  color: _projectSort == sorts[i].$1
+                      ? _amber
+                      : _chipBg,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: _projectSort == sorts[i].$1
+                        ? _amber
+                        : _borderColor,
+                  ),
+                ),
+                child: Text(
+                  sorts[i].$2,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: _projectSort == sorts[i].$1
+                        ? Colors.white
+                        : _textColor,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Mockup empty state: "No projects yet" + reason + amber New project.
+  Widget _buildProjectsEmptyState() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 22),
+      decoration: BoxDecoration(
+        color: _cardBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _borderColor),
+      ),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: _amberTintBg,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.design_services_outlined,
+                size: 30, color: _accentText),
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'No projects yet',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Every design you make will be saved here — never lost inside '
+            'your phone.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: _subColor, height: 1.4),
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: _amber,
+              foregroundColor: _onInkPrimary,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(11)),
+            ),
+            onPressed: _createNewProject,
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: const Text('New project',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Mockup project card: radius 20, 92px thumbnail, name 12px, meta
+  /// 10.5px "Today • 1080 × 1080". Tap opens the project; the ⋮ menu
+  /// keeps Rename / Duplicate / Share / Delete reachable.
+  Widget _buildProjectGridCard(DesignProject proj) {
+    final isCurrent = proj.id == _project.id;
+    final thumbBytes = _projectThumbCache[proj.id];
+    final day = _relativeDay(proj.updatedAt);
+    final size = proj.pages.isNotEmpty
+        ? '${proj.pages.first.width.round()} × '
+            '${proj.pages.first.height.round()}'
+        : null;
+    final meta = size == null ? day : '$day • $size';
+    final isSelected = _selectedProjectIds.contains(proj.id);
+    return Material(
+      color: _cardBg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(
+          color: isSelected || isCurrent ? _brandNib : _borderColor,
+          width: isSelected || isCurrent ? 1.5 : 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () {
+          if (_projectSelectMode) {
+            setState(() {
+              if (isSelected) {
+                _selectedProjectIds.remove(proj.id);
+              } else {
+                _selectedProjectIds.add(proj.id);
+              }
+            });
+            return;
+          }
+          _openExistingProject(proj);
+        },
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Stack(
+              children: [
+                SizedBox(
+                  height: 92,
+                  width: double.infinity,
+                  child: thumbBytes != null
+                      ? Image.memory(
+                          thumbBytes,
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                        )
+                      : Container(
+                          color: _amberTintBg,
+                          alignment: Alignment.center,
+                          child: Icon(
+                            isCurrent
+                                ? Icons.layers_rounded
+                                : Icons.folder_open_rounded,
+                            color: _accentText,
+                            size: 22,
+                          ),
+                        ),
+                ),
+                if (_projectSelectMode)
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: isSelected ? _amber : _cardBg,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isSelected ? _amber : _borderColor,
+                          width: 1.5,
+                        ),
+                      ),
+                      child: isSelected
+                          ? const Icon(
+                              Icons.check_rounded,
+                              size: 15,
+                              color: Colors.white,
+                            )
+                          : null,
+                    ),
+                  ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 9, 6, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          proj.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: _textColor),
+                        ),
+                      ),
+                      PopupMenuButton<String>(
+                        tooltip: 'Project options',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        icon: Icon(
+                          Icons.more_vert_rounded,
+                          size: 16,
+                          color: _subColor,
+                        ),
+                        onSelected: (value) async {
+                          if (value == 'rename') {
+                            _renameProjectDialog(proj);
+                          } else if (value == 'duplicate') {
+                            await _duplicateProject(proj);
+                          } else if (value == 'share') {
+                            _shareProjectFile(proj);
+                          } else if (value == 'delete') {
+                            _confirmDeleteProject(proj);
+                          }
+                        },
+                        itemBuilder: (ctx) => const [
+                          PopupMenuItem(
+                              value: 'rename', child: Text('Rename')),
+                          PopupMenuItem(
+                              value: 'duplicate',
+                              child: Text('Duplicate')),
+                          PopupMenuItem(
+                              value: 'share', child: Text('Share')),
+                          PopupMenuItem(
+                              value: 'delete', child: Text('Delete')),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    meta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10.5, color: _subColor),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Duplicates a project (same flow the old projects list used).
+  Future<void> _duplicateProject(DesignProject proj) async {
+    final dup = DesignProject.decode(proj.encode());
+    dup.id = 'proj_dup_${DateTime.now().millisecondsSinceEpoch}';
+    dup.name = '${proj.name} (Copy)';
+    dup.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    await _runWithSavingHud(
+      savingTitle: 'Duplicating Project...',
+      savingSubtitle: dup.name,
+      savedTitle: 'Project Duplicated',
+      savedSubtitle: dup.name,
+      action: () async {
+        await LocalProjectStore.instance.saveProject(dup);
+        final list = await LocalProjectStore.instance.loadAllProjects();
+        if (mounted) setState(() => _projects = list);
+      },
     );
   }
 

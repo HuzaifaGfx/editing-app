@@ -58,7 +58,7 @@ Future<void> main() async {
   SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: isDarkStart ? Brightness.light : Brightness.dark,
-    systemNavigationBarColor: isDarkStart ? const Color(0xFF1E222B) : Colors.white,
+    systemNavigationBarColor: isDarkStart ? const Color(0xFF1C1917) : Colors.white,
     systemNavigationBarIconBrightness: isDarkStart ? Brightness.light : Brightness.dark,
   ));
   runApp(const QalamixApp());
@@ -76,7 +76,7 @@ class QalamixApp extends StatelessWidget {
     final lightTheme = ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      scaffoldBackgroundColor: const Color(0xFFF6F4EF),
+      scaffoldBackgroundColor: const Color(0xFFFFFBEB),
       fontFamily: 'PlusJakartaSans',
       colorScheme: const ColorScheme.light(
         primary: amberNib,
@@ -112,25 +112,25 @@ class QalamixApp extends StatelessWidget {
         surfaceTintColor: Colors.transparent,
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: 64,
+        height: 88,
         elevation: 0,
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
-        indicatorColor: const Color(0xFFFFF6E0),
+        indicatorColor: Colors.transparent,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final sel = states.contains(WidgetState.selected);
           return TextStyle(
-            fontSize: 10.5,
-            fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
-            color: sel ? const Color(0xFFB45309) : const Color(0xFF64748B),
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: sel ? const Color(0xFFD97706) : const Color(0xFF78716C),
           );
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final sel = states.contains(WidgetState.selected);
           return IconThemeData(
-            size: 22,
-            color: sel ? const Color(0xFFB45309) : const Color(0xFF64748B),
+            size: 19,
+            color: sel ? const Color(0xFFD97706) : const Color(0xFF78716C),
           );
         }),
       ),
@@ -161,18 +161,18 @@ class QalamixApp extends StatelessWidget {
     final darkTheme = ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
-      scaffoldBackgroundColor: const Color(0xFF12141A),
+      scaffoldBackgroundColor: const Color(0xFF0C0A09),
       fontFamily: 'PlusJakartaSans',
       colorScheme: const ColorScheme.dark(
         primary: amberNib,
         onPrimary: inkOnAmber,
         secondary: amberDark,
         onSecondary: inkOnAmber,
-        surface: Color(0xFF1E222B),
-        onSurface: Color(0xFFF8FAFC),
-        onSurfaceVariant: Color(0xFF94A3B8),
-        outline: Color(0xFF3A4150),
-        outlineVariant: Color(0xFF2C313C),
+        surface: Color(0xFF1C1917),
+        onSurface: Color(0xFFFAFAF9),
+        onSurfaceVariant: Color(0xFFD6D3D1),
+        outline: Color(0xFF44403C),
+        outlineVariant: Color(0xFF292524),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
@@ -182,53 +182,53 @@ class QalamixApp extends StatelessWidget {
       ),
       cardTheme: CardTheme(
         elevation: 0,
-        color: const Color(0xFF1E222B),
+        color: const Color(0xFF1C1917),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: Color(0xFF2C313C)),
+          side: const BorderSide(color: Color(0xFF292524)),
         ),
       ),
       appBarTheme: const AppBarTheme(
         elevation: 0,
         scrolledUnderElevation: 0,
-        backgroundColor: Color(0xFF1E222B),
-        foregroundColor: Color(0xFFF8FAFC),
+        backgroundColor: Color(0xFF1C1917),
+        foregroundColor: Color(0xFFFAFAF9),
         surfaceTintColor: Colors.transparent,
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: 64,
+        height: 88,
         elevation: 0,
-        backgroundColor: const Color(0xFF1E222B),
+        backgroundColor: const Color(0xFF1C1917),
         surfaceTintColor: Colors.transparent,
-        indicatorColor: amberNib.withOpacity(0.18),
+        indicatorColor: Colors.transparent,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final sel = states.contains(WidgetState.selected);
           return TextStyle(
-            fontSize: 10.5,
-            fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
-            color: sel ? amberDark : const Color(0xFF94A3B8),
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: sel ? amberDark : const Color(0xFFA8A29E),
           );
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final sel = states.contains(WidgetState.selected);
           return IconThemeData(
-            size: 22,
-            color: sel ? amberDark : const Color(0xFF94A3B8),
+            size: 19,
+            color: sel ? amberDark : const Color(0xFFA8A29E),
           );
         }),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: const Color(0xFF12141A),
+        fillColor: const Color(0xFF0C0A09),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: Color(0xFF2C313C)),
+          borderSide: const BorderSide(color: Color(0xFF44403C)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: Color(0xFF2C313C)),
+          borderSide: const BorderSide(color: Color(0xFF44403C)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
@@ -237,8 +237,8 @@ class QalamixApp extends StatelessWidget {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: const Color(0xFF1E222B),
-        contentTextStyle: const TextStyle(color: Color(0xFFF8FAFC), fontSize: 13),
+        backgroundColor: const Color(0xFF1C1917),
+        contentTextStyle: const TextStyle(color: Color(0xFFFAFAF9), fontSize: 13),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
@@ -287,7 +287,7 @@ class QalamixApp extends StatelessWidget {
                   isDark ? Brightness.light : Brightness.dark,
               systemNavigationBarColor: useTrueBlack
                   ? Colors.black
-                  : (isDark ? const Color(0xFF1E222B) : Colors.white),
+                  : (isDark ? const Color(0xFF1C1917) : Colors.white),
               systemNavigationBarIconBrightness:
                   isDark ? Brightness.light : Brightness.dark,
             ));

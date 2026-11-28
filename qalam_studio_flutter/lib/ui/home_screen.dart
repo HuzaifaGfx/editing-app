@@ -3,98 +3,20 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../models/design_project.dart';
+import 'home_polish.dart';
+import 'motion.dart';
 
 const _amber = Color(0xFFF59E0B);
-const _inkOnAmber = Color(0xFF1C1917);
+const _amberDark = Color(0xFFD97706);
 
-class _HomeTemplate {
-  const _HomeTemplate({
-    required this.id,
-    required this.name,
-    required this.size,
-    required this.base,
-    required this.accent,
-  });
-
-  final String id;
-  final String name;
-  final String size;
-  final Color base;
-  final Color accent;
-}
-
-const _homeTemplates = <_HomeTemplate>[
-  _HomeTemplate(
-    id: 'eid-post',
-    name: 'Eid Post',
-    size: '9:16 · Story',
-    base: Color(0xFFB45309),
-    accent: Color(0xFFF59E0B),
-  ),
-  _HomeTemplate(
-    id: 'shaadi-card',
-    name: 'Shaadi Card',
-    size: 'A4 · Print',
-    base: Color(0xFF7C2D12),
-    accent: Color(0xFFEA580C),
-  ),
-  _HomeTemplate(
-    id: 'sale-poster',
-    name: 'Sale Poster',
-    size: '1:1 · Post',
-    base: Color(0xFF065F46),
-    accent: Color(0xFF10B981),
-  ),
-  _HomeTemplate(
-    id: 'birthday-card',
-    name: 'Birthday Card',
-    size: '9:16 · Story',
-    base: Color(0xFF9D174D),
-    accent: Color(0xFFF472B6),
-  ),
-  _HomeTemplate(
-    id: 'urdu-quote',
-    name: 'Urdu Quote',
-    size: '1:1 · Post',
-    base: Color(0xFF1E3A5F),
-    accent: Color(0xFF38BDF8),
-  ),
-  _HomeTemplate(
-    id: 'business-card',
-    name: 'Business Card',
-    size: '3.5 × 2 in · Print',
-    base: Color(0xFF44403C),
-    accent: Color(0xFFF59E0B),
-  ),
-];
-
-String _relativeDate(int ms) {
-  if (ms <= 0) return 'Recently';
-  final dt = DateTime.fromMillisecondsSinceEpoch(ms);
-  final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-  final day = DateTime(dt.year, dt.month, dt.day);
-  if (day == today) return 'Today';
-  if (day == today.subtract(const Duration(days: 1))) return 'Yesterday';
-  const months = <String>[
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  return '${dt.day} ${months[dt.month - 1]}';
-}
-
-/// Grade 1 home screen: create hero, AI tools, templates, recent projects
-/// and a Docs Tools entry. Pure UI — every action is a callback.
+/// Grade 1 home screen (mockup screen ① + polish screen ⑳): app top bar,
+/// greeting, search, bento grid, recent projects and a Docs Tools entry.
+/// Pure UI — every action is a callback.
+///
+/// [onObjectEraser] and [onFontPicker] are TODO-wired by the coordinator
+/// (see the empty handlers passed in `studio_screen.dart`): the
+/// ObjectEraserScreen / FontPickerSheet already exist, they just need
+/// their photo / layer context wired up before the tiles can open them.
 class QalamixHomeScreen extends StatelessWidget {
   const QalamixHomeScreen({
     super.key,
@@ -108,6 +30,16 @@ class QalamixHomeScreen extends StatelessWidget {
     required this.onOpenProject,
     required this.onSeeAllProjects,
     required this.onOpenDocsTools,
+    required this.onObjectEraser,
+    required this.onFontPicker,
+    required this.onNotificationsTap,
+    this.formatRelativeDay,
+    this.onLearnTap,
+    this.onSeeSample,
+    this.onRenameProject,
+    this.onDuplicateProject,
+    this.onExportProject,
+    this.onDeleteProject,
   });
 
   final List<DesignProject> projects;
@@ -116,71 +48,95 @@ class QalamixHomeScreen extends StatelessWidget {
   final VoidCallback onRemoveBackground;
   final VoidCallback onEnhance;
   final VoidCallback onOpenTemplates;
-  final ValueChanged<String> onUseTemplate; // template id
+  final ValueChanged<String> onUseTemplate; // template id (unused on Home)
   final ValueChanged<DesignProject> onOpenProject;
   final VoidCallback onSeeAllProjects;
   final VoidCallback onOpenDocsTools;
+  final VoidCallback onObjectEraser;
+  final VoidCallback onFontPicker;
+  final VoidCallback onNotificationsTap;
+
+  /// Formats a project updatedAt (ms) as 'Today' / 'Yesterday' /
+  /// '12 Nov'. Falls back to a local formatter when null.
+  final String Function(int updatedAtMs)? formatRelativeDay;
+
+  /// "Learn in 30 seconds" strip tap — receives the video title.
+  /// Null hides the strip.
+  final ValueChanged<String>? onLearnTap;
+
+  /// Ghost empty state "See a sample design →". Null falls back to
+  /// [onCreate].
+  final VoidCallback? onSeeSample;
+
+  /// Long-press menu on a recent project card.
+  final ValueChanged<DesignProject>? onRenameProject;
+  final ValueChanged<DesignProject>? onDuplicateProject;
+  final ValueChanged<DesignProject>? onExportProject;
+  final ValueChanged<DesignProject>? onDeleteProject;
+
+  /// Local relative-day fallback ('Today' / 'Yesterday' / '12 Nov').
+  String _relativeDay(int ms) {
+    final format = formatRelativeDay;
+    if (format != null) return format(ms);
+    final now = DateTime.now();
+    final date = DateTime.fromMillisecondsSinceEpoch(ms);
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(date.year, date.month, date.day);
+    final diff = today.difference(day).inDays;
+    if (diff <= 0) return 'Today';
+    if (diff == 1) return 'Yesterday';
+    const months = <String>[
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${date.day} ${months[date.month - 1]}';
+  }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final recent = projects.take(4).toList();
     return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildHeroCard(context),
-          const SizedBox(height: 24),
-          _buildSectionHeader(context, 'AI tools'),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: _AiToolCard(
-                  icon: Icons.content_cut,
-                  title: 'Remove Background',
-                  subtitle: 'Erase the background in one tap',
-                  onTap: onRemoveBackground,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _AiToolCard(
-                  icon: Icons.auto_awesome,
-                  title: 'Enhance',
-                  subtitle: 'Sharpen and brighten your photo',
-                  onTap: onEnhance,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-          _buildSectionHeader(
-            context,
-            'Templates',
-            onSeeAll: onOpenTemplates,
-          ),
-          const SizedBox(height: 8),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-              childAspectRatio: 1.2,
+          _buildTopBar(context),
+          const SizedBox(height: 10),
+          Text(
+            'Welcome,',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: colorScheme.onSurface.withOpacity(0.65),
             ),
-            itemCount: _homeTemplates.length,
-            itemBuilder: (context, index) {
-              final template = _homeTemplates[index];
-              return _TemplateCard(
-                template: template,
-                onTap: () => onUseTemplate(template.id),
-              );
-            },
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 2),
+          Text(
+            'What will you design today?',
+            style: TextStyle(
+              fontSize: 21,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.42,
+              height: 1.15,
+              color: colorScheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 10),
+          _buildSearchBar(context),
+          const SizedBox(height: 12),
+          _buildBentoGrid(context),
+          const SizedBox(height: 14),
           _buildSectionHeader(
             context,
             'Recent Projects',
@@ -188,27 +144,45 @@ class QalamixHomeScreen extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           if (recent.isEmpty)
-            _buildEmptyProjectsCard(context)
+            HomeGhostEmptyState(
+              onSeeSample: onSeeSample ?? onCreate,
+            )
           else
             GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 2,
-                mainAxisSpacing: 8,
-                crossAxisSpacing: 8,
-                childAspectRatio: 0.85,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 0.92,
               ),
               itemCount: recent.length,
               itemBuilder: (context, index) {
-                final project = recent[index];
-                return _ProjectCard(
-                  project: project,
-                  thumbnail: thumbnailFor(project),
-                  onTap: () => onOpenProject(project),
+                final proj = recent[index];
+                return RecentProjectCardV3(
+                  thumbnailBytes: thumbnailFor(proj),
+                  name: proj.name,
+                  relativeDate: _relativeDay(proj.updatedAt),
+                  onOpen: () => onOpenProject(proj),
+                  onRename: () => onRenameProject?.call(proj),
+                  onDuplicate: () => onDuplicateProject?.call(proj),
+                  onExport: () => onExportProject?.call(proj),
+                  onDelete: () => onDeleteProject?.call(proj),
                 );
               },
             ),
+          if (recent.isNotEmpty && onLearnTap != null) ...[
+            const SizedBox(height: 14),
+            LearnStrip(onLearnTap: onLearnTap!),
+          ],
+          if (projects.length < 2) ...[
+            const SizedBox(height: 10),
+            TemplateTeaserCard(
+              projectCount: projects.length,
+              onTap: onOpenTemplates,
+            ),
+          ],
           const SizedBox(height: 24),
           Material(
             color: colorScheme.surface,
@@ -261,55 +235,196 @@ class QalamixHomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildHeroCard(BuildContext context) {
+  /// Mockup app top bar: "Q Qalamix" left; bell (36px circle) + avatar
+  /// "H" (34px circle, amber gradient) right. No theme pill, no ⋮ menu —
+  /// theme switching lives in More > App > Theme.
+  Widget _buildTopBar(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: _amber,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          alignment: Alignment.center,
+          child: const Text(
+            'Q',
+            style: TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+            ),
+          ),
+        ),
+        const SizedBox(width: 9),
+        Text(
+          'Qalamix',
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.34,
+            color: colorScheme.onSurface,
+          ),
+        ),
+        const Spacer(),
+        InkWell(
+          onTap: onNotificationsTap,
+          borderRadius: BorderRadius.circular(18),
+          child: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: const Color(0xFF78716C).withOpacity(0.12),
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              Icons.notifications_outlined,
+              size: 18,
+              color: colorScheme.onSurface,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        InkWell(
+          onTap: onOpenDocsTools,
+          borderRadius: BorderRadius.circular(17),
+          child: Container(
+            width: 34,
+            height: 34,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFFF59E0B), Color(0xFF92400E)],
+              ),
+            ),
+            alignment: Alignment.center,
+            child: const Text(
+              'H',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Mockup search bar: 42px, radius 14, white bg, 1px #FDE68A border.
+  /// Search itself lives on the Templates tab, so tapping goes there.
+  Widget _buildSearchBar(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Material(
-      color: _amber,
-      borderRadius: BorderRadius.circular(28),
-      clipBehavior: Clip.antiAlias,
+      color: Colors.transparent,
       child: InkWell(
-        onTap: onCreate,
-        child: Padding(
-          padding: const EdgeInsets.all(24),
+        onTap: onOpenTemplates,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          height: 42,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1C1917) : Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isDark ? const Color(0xFF44403C) : const Color(0xFFFDE68A),
+            ),
+          ),
           child: Row(
             children: [
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Create a design',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
-                        color: _inkOnAmber,
-                      ),
-                    ),
-                    SizedBox(height: 8),
-                    Text(
-                      'Photo, poster or document — start from scratch',
-                      style: TextStyle(fontSize: 14, color: _inkOnAmber),
-                    ),
-                  ],
-                ),
+              Icon(
+                Icons.search_rounded,
+                size: 16,
+                color: isDark ? const Color(0xFFA8A29E) : const Color(0xFF78716C),
               ),
               const SizedBox(width: 8),
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: _inkOnAmber.withOpacity(0.12),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.add_rounded,
-                  size: 40,
-                  color: _inkOnAmber,
+              Text(
+                'Search templates or tools…',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color:
+                      isDark ? const Color(0xFFA8A29E) : const Color(0xFF78716C),
                 ),
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  /// Mockup bento grid: 2 columns, gap 10. Hero spans both columns.
+  /// Tiles are wrapped in [SpringScale] (Grade 2 press feedback).
+  Widget _buildBentoGrid(BuildContext context) {
+    return Column(
+      children: [
+        SpringScale(child: _HeroTile(onTap: onRemoveBackground)),
+        const SizedBox(height: 10),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: SpringScale(
+                child: _BentoTile(
+                  glyph: '✨',
+                  title: 'AI Enhance',
+                  subtitle: 'Sharpen your photos',
+                  tinted: true,
+                  onTap: onEnhance,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: SpringScale(
+                child: _BentoTile(
+                  glyph: '＋',
+                  title: 'New Project',
+                  subtitle: 'Start from a blank canvas',
+                  onTap: onCreate,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        SpringScale(child: _ReadyTemplatesTile(onTap: onOpenTemplates)),
+        const SizedBox(height: 10),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: SpringScale(
+                child: _BentoTile(
+                  glyph: '🧹',
+                  title: 'Object Eraser',
+                  comingSoon: true,
+                  onTap: onObjectEraser,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: SpringScale(
+                child: _BentoTile(
+                  glyph: 'Ｔ',
+                  title: 'Urdu Fonts',
+                  subtitle: 'Nastaliq + 40 fonts',
+                  onTap: onFontPicker,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -325,26 +440,25 @@ class QalamixHomeScreen extends StatelessWidget {
           child: Text(
             title,
             style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
               color: colorScheme.onSurface,
             ),
           ),
         ),
         if (onSeeAll != null)
-          TextButton(
-            onPressed: onSeeAll,
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            child: const Text(
-              'See all',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: _amber,
+          InkWell(
+            onTap: onSeeAll,
+            borderRadius: BorderRadius.circular(6),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Text(
+                'See all →',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: _amberDark,
+                ),
               ),
             ),
           ),
@@ -352,112 +466,83 @@ class QalamixHomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildEmptyProjectsCard(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: colorScheme.outline),
-      ),
-      child: Column(
-        children: [
-          Icon(
-            Icons.image_outlined,
-            size: 40,
-            color: colorScheme.onSurfaceVariant,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Your first design will appear here',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: colorScheme.onSurface,
-            ),
-          ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: onCreate,
-            style: FilledButton.styleFrom(
-              backgroundColor: _amber,
-              foregroundColor: _inkOnAmber,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            child: const Text(
-              'Create your first design',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
-class _AiToolCard extends StatelessWidget {
-  const _AiToolCard({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
+/// Mockup hero tile: wide, 135deg amber→orange gradient, white text,
+/// min-height 118, radius 22, padding 13.
+class _HeroTile extends StatelessWidget {
+  const _HeroTile({required this.onTap});
 
-  final IconData icon;
-  final String title;
-  final String subtitle;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     return Material(
-      color: colorScheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: colorScheme.outline),
-      ),
+      color: Colors.transparent,
       clipBehavior: Clip.antiAlias,
+      borderRadius: BorderRadius.circular(22),
       child: InkWell(
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 118),
+          padding: const EdgeInsets.all(13),
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFF59E0B), Color(0xFFF97316)],
+            ),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: 48,
-                height: 48,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
                 decoration: BoxDecoration(
-                  color: _amber.withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(12),
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(999),
                 ),
-                child: Icon(icon, size: 24, color: colorScheme.secondary),
+                child: const Text(
+                  'AI • POPULAR',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF92400E),
+                  ),
+                ),
               ),
               const SizedBox(height: 8),
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.22),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                alignment: Alignment.center,
+                child: const Text(
+                  '✦',
+                  style: TextStyle(fontSize: 16, color: Colors.white),
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'AI Background Remover',
                 style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: colorScheme.onSurface,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
                 ),
               ),
               const SizedBox(height: 4),
               Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                'One tap — background removed',
                 style: TextStyle(
-                  fontSize: 12,
-                  color: colorScheme.onSurfaceVariant,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.white.withOpacity(0.85),
                 ),
               ),
             ],
@@ -468,150 +553,216 @@ class _AiToolCard extends StatelessWidget {
   }
 }
 
-class _TemplateCard extends StatelessWidget {
-  const _TemplateCard({required this.template, required this.onTap});
+/// Mockup bento tile: radius 22, padding 13, min-height 92. Tinted tiles
+/// use #FEF3C7 (light) / #292524 (dark); plain tiles are white (light) /
+/// #1C1917 (dark) with a #FDE68A (light) / #292524 (dark) border.
+class _BentoTile extends StatelessWidget {
+  const _BentoTile({
+    required this.glyph,
+    required this.title,
+    this.subtitle,
+    this.tinted = false,
+    this.comingSoon = false,
+    required this.onTap,
+  });
 
-  final _HomeTemplate template;
+  final String glyph;
+  final String title;
+  final String? subtitle;
+  final bool tinted;
+  final bool comingSoon;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = tinted
+        ? (isDark ? const Color(0xFF292524) : const Color(0xFFFEF3C7))
+        : (isDark ? const Color(0xFF1C1917) : Colors.white);
     return Material(
-      borderRadius: BorderRadius.circular(20),
+      color: Colors.transparent,
       clipBehavior: Clip.antiAlias,
+      borderRadius: BorderRadius.circular(22),
       child: InkWell(
         onTap: onTap,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Container(color: template.base),
-            Positioned(
-              right: -24,
-              top: -24,
-              child: Container(
-                width: 96,
-                height: 96,
-                decoration: BoxDecoration(
-                  color: template.accent.withOpacity(0.45),
-                  shape: BoxShape.circle,
-                ),
-              ),
-            ),
-            Positioned(
-              top: 8,
-              right: 8,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.35),
-                  borderRadius: BorderRadius.circular(8),
-                ),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 92),
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(22),
+            border: tinted
+                ? null
+                : Border.all(
+                    color: isDark
+                        ? const Color(0xFF292524)
+                        : const Color(0xFFFDE68A),
+                  ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                alignment: Alignment.center,
                 child: Text(
-                  template.size,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
+                  glyph,
+                  style: TextStyle(
+                    fontSize: 16,
+                    color: colorScheme.onSurface,
                   ),
                 ),
               ),
-            ),
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: 12,
-              child: Text(
-                template.name,
+              const SizedBox(height: 8),
+              Text(
+                title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 15,
+                style: TextStyle(
+                  fontSize: 14.5,
                   fontWeight: FontWeight.w700,
-                  color: Colors.white,
+                  color: colorScheme.onSurface,
                 ),
               ),
-            ),
-          ],
+              const SizedBox(height: 4),
+              if (comingSoon)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1C1917),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Text(
+                    'COMING SOON',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFFFDE68A),
+                    ),
+                  ),
+                )
+              else if (subtitle != null)
+                Text(
+                  subtitle!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: colorScheme.onSurface.withOpacity(0.85),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _ProjectCard extends StatelessWidget {
-  const _ProjectCard({
-    required this.project,
-    required this.thumbnail,
-    required this.onTap,
-  });
+/// Mockup "Ready Templates" wide tile: white + border, subtitle, and a
+/// row of 4 colour bars (teal / amber / rose / blue).
+class _ReadyTemplatesTile extends StatelessWidget {
+  const _ReadyTemplatesTile({required this.onTap});
 
-  final DesignProject project;
-  final Uint8List? thumbnail;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final bytes = thumbnail;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Material(
-      color: colorScheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: colorScheme.outline),
-      ),
+      color: Colors.transparent,
       clipBehavior: Clip.antiAlias,
+      borderRadius: BorderRadius.circular(22),
       child: InkWell(
         onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: bytes != null
-                  ? Image.memory(
-                      bytes,
-                      width: double.infinity,
-                      fit: BoxFit.cover,
-                    )
-                  : Container(
-                      width: double.infinity,
-                      color: colorScheme.surfaceContainerHighest,
-                      child: Icon(
-                        Icons.image_outlined,
-                        size: 32,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
+        child: Container(
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1C1917) : Colors.white,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color:
+                  isDark ? const Color(0xFF292524) : const Color(0xFFFDE68A),
             ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    project.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: colorScheme.onSurface,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Ready Templates',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: colorScheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Eid card • YouTube thumbnail • Poster • Sale post',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: colorScheme.onSurface.withOpacity(0.85),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 4),
                   Text(
-                    _relativeDate(project.updatedAt),
+                    '▦',
                     style: TextStyle(
-                      fontSize: 12,
-                      color: colorScheme.onSurfaceVariant,
+                      fontSize: 20,
+                      color: colorScheme.onSurface,
                     ),
                   ),
                 ],
               ),
-            ),
-          ],
+              const SizedBox(height: 8),
+              Row(
+                children: const [
+                  _ColourBar(Color(0xFF0F766E)),
+                  SizedBox(width: 6),
+                  _ColourBar(Color(0xFFF59E0B)),
+                  SizedBox(width: 6),
+                  _ColourBar(Color(0xFFBE123C)),
+                  SizedBox(width: 6),
+                  _ColourBar(Color(0xFF2563EB)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ColourBar extends StatelessWidget {
+  const _ColourBar(this.color);
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Container(
+        height: 26,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(8),
         ),
       ),
     );

@@ -1,0 +1,687 @@
+/// Settings screen for Qalamix (Track E).
+///
+/// The mockup's More > App > Settings row has no detailed screen, so this
+/// screen is designed to the mockup's tokens: 22px w800 title, 20px radius
+/// cards, 13px rows, amber #F59E0B accents, PlusJakartaSans (from the app
+/// theme), English copy.
+///
+/// Wiring — this screen owns NO storage and changes NO defaults itself.
+/// Every row reports through a callback and the coordinator owns the effect:
+/// * Appearance — [themeMode] / [trueBlack] come from the app-level
+///   `appThemeMode` / `appTrueBlackMode` ValueNotifiers in `main.dart`.
+///   The coordinator applies a change exactly the way
+///   `_buildModernThemeToggle` in `studio_screen.dart` does:
+///   `appThemeMode.value = mode; unawaited(saveAppThemeMode(mode));`
+///   and for true black
+///   `appTrueBlackMode.value = next; unawaited(saveAppTrueBlackMode(next));`
+///   (turning true black on while Light is active also switches the theme
+///   to Dark — true black only has an effect in dark mode).
+/// * Export — there is NO persisted export-defaults store in the app today:
+///   the export sheet in `studio_screen.dart` starts from PNG / JPG
+///   quality 85 on every open, and `_executeExport` takes
+///   `format` ('jpg' / 'png') and `jpgQuality` (default 85) per call.
+///   [onExportDefaultsChanged] reports the user's pick; the coordinator
+///   must add storage on 3 Dec before these settings can take effect.
+/// * Storage — thumbnails live in `<docs>/qalamix_thumbs/<id>.png` +
+///   `.stamp` and picked images in `<docs>/qalamix_images/` (see
+///   `studio_screen.dart`). There is no cache-size API, so the caller
+///   measures the cache and passes it as [cacheSizeBytes] (null while it
+///   is being measured); [onClearCache] does the actual clearing.
+/// * Pro — no paywall exists in the app yet; [onProTap] opens whatever
+///   the coordinator wires up (mockup: "Qalamix Pro — Rs 299/month").
+/// * About — version comes from `pubspec.yaml` (1.0.29+30 at the time of
+///   writing); [onRateTap] / [onShareTap] are coordinator actions.
+
+import 'package:flutter/material.dart';
+
+/// Image format used for JPG/PNG exports.
+///
+/// The [code] matches the `format` argument of `_executeExport` in
+/// `studio_screen.dart` ('jpg' / 'png').
+enum QalamixExportFormat { jpg, png }
+
+/// Extension on [QalamixExportFormat] exposing the export-sheet code.
+extension QalamixExportFormatCode on QalamixExportFormat {
+  /// 'jpg' or 'png', as `_executeExport` expects.
+  String get code => name;
+}
+
+/// Export defaults shown in Settings > Export.
+///
+/// The defaults match the export sheet's per-open values today: PNG
+/// format, JPG quality 85. This object is only a value: the screen never
+/// stores it, it reports changes via
+/// [SettingsScreen.onExportDefaultsChanged].
+class ExportDefaults {
+  /// Creates export defaults (PNG, JPG quality 85 by default).
+  const ExportDefaults({
+    this.format = QalamixExportFormat.png,
+    this.jpgQuality = 85,
+  });
+
+  /// Default image format for exports.
+  final QalamixExportFormat format;
+
+  /// JPG quality, 50–100. Only used when [format] is JPG.
+  final int jpgQuality;
+
+  /// Returns a copy with the given fields replaced.
+  ExportDefaults copyWith({
+    QalamixExportFormat? format,
+    int? jpgQuality,
+  }) {
+    return ExportDefaults(
+      format: format ?? this.format,
+      jpgQuality: jpgQuality ?? this.jpgQuality,
+    );
+  }
+}
+
+/// Full Settings screen: Appearance, Export, Storage, Pro and About.
+///
+/// All rows are functional through callbacks — there are no dead rows and
+/// no fake toggles. Optional rows ([onHelpTap]) are only shown when their
+/// callback is provided.
+class SettingsScreen extends StatefulWidget {
+  /// Creates the Settings screen with the app's current values.
+  const SettingsScreen({
+    super.key,
+    required this.themeMode,
+    required this.trueBlack,
+    required this.onThemeChanged,
+    required this.onTrueBlackChanged,
+    required this.exportDefaults,
+    required this.onExportDefaultsChanged,
+    required this.cacheSizeBytes,
+    required this.onClearCache,
+    this.isClearingCache = false,
+    this.isPro = false,
+    required this.onProTap,
+    this.appVersion = '1.0.29+30',
+    required this.onRateTap,
+    required this.onShareTap,
+    this.onHelpTap,
+  });
+
+  /// Current theme mode (Light / Dark / System), from `appThemeMode`.
+  final ThemeMode themeMode;
+
+  /// Current true-black state, from `appTrueBlackMode`.
+  final bool trueBlack;
+
+  /// Called when the user picks a theme mode.
+  final ValueChanged<ThemeMode> onThemeChanged;
+
+  /// Called when the user toggles true black.
+  final ValueChanged<bool> onTrueBlackChanged;
+
+  /// Current export defaults (format + JPG quality).
+  final ExportDefaults exportDefaults;
+
+  /// Called when the user changes an export default.
+  final ValueChanged<ExportDefaults> onExportDefaultsChanged;
+
+  /// Measured cache size in bytes, or null while it is being measured.
+  final int? cacheSizeBytes;
+
+  /// Called when the user taps "Clear cache".
+  final VoidCallback onClearCache;
+
+  /// True while a cache clear is running (button shows a spinner).
+  final bool isClearingCache;
+
+  /// True when Pro is active on this device.
+  final bool isPro;
+
+  /// Called when the user taps the Qalamix Pro row.
+  final VoidCallback onProTap;
+
+  /// App version string shown in About (from `pubspec.yaml`).
+  final String appVersion;
+
+  /// Called when the user taps "Rate Qalamix".
+  final VoidCallback onRateTap;
+
+  /// Called when the user taps "Share Qalamix".
+  final VoidCallback onShareTap;
+
+  /// Called when the user taps "Help / Quick Guide", if provided.
+  /// The row is hidden when null.
+  final VoidCallback? onHelpTap;
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  late double _quality;
+
+  @override
+  void initState() {
+    super.initState();
+    _quality = widget.exportDefaults.jpgQuality.toDouble();
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.exportDefaults.jpgQuality !=
+        oldWidget.exportDefaults.jpgQuality) {
+      _quality = widget.exportDefaults.jpgQuality.toDouble();
+    }
+  }
+
+  bool get _isDark => Theme.of(context).brightness == Brightness.dark;
+
+  Color get _amber =>
+      _isDark ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B);
+
+  Color get _cardBg => _isDark ? const Color(0xFF1E222B) : Colors.white;
+
+  Color get _borderColor =>
+      _isDark ? const Color(0xFF2C313C) : const Color(0xFFE7E2D8);
+
+  Color get _subColor =>
+      _isDark ? const Color(0xFF94A3B8) : const Color(0xFF57534E);
+
+  Color get _tintBg =>
+      _isDark ? const Color(0xFF262B36) : const Color(0xFFF3F0E9);
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) {
+      return '$bytes B';
+    }
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  void _onQualityChanged(double value) {
+    setState(() {
+      _quality = value;
+    });
+  }
+
+  void _onQualityChangeEnd(double value) {
+    widget.onExportDefaultsChanged(
+      widget.exportDefaults.copyWith(jpgQuality: value.round()),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Settings',
+          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: <Widget>[
+          _sectionLabel('Appearance'),
+          _card(
+            <Widget>[
+              _segmentedRow(
+                <_SegmentOption<ThemeMode>>[
+                  _SegmentOption<ThemeMode>(
+                    value: ThemeMode.light,
+                    icon: Icons.light_mode_rounded,
+                    label: 'Light',
+                  ),
+                  _SegmentOption<ThemeMode>(
+                    value: ThemeMode.dark,
+                    icon: Icons.dark_mode_rounded,
+                    label: 'Dark',
+                  ),
+                  _SegmentOption<ThemeMode>(
+                    value: ThemeMode.system,
+                    icon: Icons.settings_brightness_rounded,
+                    label: 'System',
+                  ),
+                ],
+                selected: widget.themeMode,
+                onSelected: widget.onThemeChanged,
+              ),
+              const SizedBox(height: 4),
+              _switchRow(
+                icon: Icons.contrast,
+                title: 'True black',
+                subtitle: 'Pure black dark theme. '
+                    'Turning it on switches Light to Dark.',
+                value: widget.trueBlack,
+                onChanged: widget.onTrueBlackChanged,
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          _sectionLabel('Export'),
+          _card(
+            <Widget>[
+              _segmentedRow(
+                <_SegmentOption<QalamixExportFormat>>[
+                  _SegmentOption<QalamixExportFormat>(
+                    value: QalamixExportFormat.jpg,
+                    icon: Icons.image_rounded,
+                    label: 'JPG',
+                  ),
+                  _SegmentOption<QalamixExportFormat>(
+                    value: QalamixExportFormat.png,
+                    icon: Icons.image_outlined,
+                    label: 'PNG',
+                  ),
+                ],
+                selected: widget.exportDefaults.format,
+                onSelected: (format) {
+                  widget.onExportDefaultsChanged(
+                    widget.exportDefaults.copyWith(format: format),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: <Widget>[
+                  const Expanded(
+                    child: Text(
+                      'JPG quality',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${_quality.round()}%',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: _amber,
+                    ),
+                  ),
+                ],
+              ),
+              Slider(
+                value: _quality,
+                min: 50,
+                max: 100,
+                divisions: 10,
+                label: '${_quality.round()}%',
+                activeColor: _amber,
+                onChanged:
+                    widget.exportDefaults.format == QalamixExportFormat.jpg
+                        ? _onQualityChanged
+                        : null,
+                onChangeEnd:
+                    widget.exportDefaults.format == QalamixExportFormat.jpg
+                        ? _onQualityChangeEnd
+                        : null,
+              ),
+              if (widget.exportDefaults.format != QalamixExportFormat.jpg)
+                Text(
+                  'Quality applies to JPG exports only.',
+                  style: TextStyle(fontSize: 13, color: _subColor),
+                ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          _sectionLabel('Storage'),
+          _card(
+            <Widget>[
+              _infoRow(
+                icon: Icons.storage_rounded,
+                title: 'Cache',
+                subtitle: 'Project thumbnails and temporary files.',
+                trailing: widget.cacheSizeBytes == null
+                    ? 'Calculating…'
+                    : _formatBytes(widget.cacheSizeBytes!),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed:
+                      widget.isClearingCache ? null : widget.onClearCache,
+                  icon: widget.isClearingCache
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.delete_outline_rounded, size: 18),
+                  label: Text(
+                    widget.isClearingCache ? 'Clearing…' : 'Clear cache',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          _sectionLabel('Pro'),
+          _card(
+            <Widget>[
+              _tapRow(
+                icon: Icons.workspace_premium_rounded,
+                title: 'Qalamix Pro',
+                subtitle: widget.isPro
+                    ? 'Pro is active on this device.'
+                    : 'Rs 299/month · Multi-size export and more',
+                trailing: widget.isPro ? 'Active' : null,
+                onTap: widget.onProTap,
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          _sectionLabel('About'),
+          _card(
+            <Widget>[
+              _infoRow(
+                icon: Icons.info_outline_rounded,
+                title: 'Qalamix',
+                subtitle: 'Design editor — Urdu & English',
+                trailing: 'v${widget.appVersion}',
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Qalamix is an offline-first design editor for Urdu and '
+                'English — posters, Eid cards, thumbnails, documents and '
+                'more, made on your phone.',
+                style: TextStyle(fontSize: 13, color: _subColor, height: 1.5),
+              ),
+              const SizedBox(height: 8),
+              _tapRow(
+                icon: Icons.star_outline_rounded,
+                title: 'Rate Qalamix',
+                subtitle: 'Tell us what you think.',
+                onTap: widget.onRateTap,
+              ),
+              _tapRow(
+                icon: Icons.share_outlined,
+                title: 'Share Qalamix',
+                subtitle: 'Send the app to a friend.',
+                onTap: widget.onShareTap,
+              ),
+              if (widget.onHelpTap != null)
+                _tapRow(
+                  icon: Icons.help_outline_rounded,
+                  title: 'Help / Quick Guide',
+                  subtitle: 'Learn the basics of Qalamix.',
+                  onTap: widget.onHelpTap!,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionLabel(String text) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+      child: Text(
+        text.toUpperCase(),
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.2,
+          color: _subColor,
+        ),
+      ),
+    );
+  }
+
+  Widget _card(List<Widget> children) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _cardBg,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: children,
+      ),
+    );
+  }
+
+  Widget _segmentedRow<T>(
+    List<_SegmentOption<T>> options, {
+    required T selected,
+    required ValueChanged<T> onSelected,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: _tintBg,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _borderColor),
+      ),
+      child: Row(
+        children: <Widget>[
+          for (final option in options)
+            Expanded(
+              child: InkWell(
+                onTap: option.value == selected
+                    ? null
+                    : () => onSelected(option.value),
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  decoration: BoxDecoration(
+                    color: option.value == selected
+                        ? _amber
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      Icon(
+                        option.icon,
+                        size: 15,
+                        color: option.value == selected
+                            ? const Color(0xFF1C1917)
+                            : _subColor,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        option.label,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: option.value == selected
+                              ? const Color(0xFF1C1917)
+                              : _subColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _switchRow({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Row(
+      children: <Widget>[
+        _rowIcon(icon),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: TextStyle(fontSize: 13, color: _subColor),
+              ),
+            ],
+          ),
+        ),
+        Switch(
+          value: value,
+          activeColor: _amber,
+          onChanged: onChanged,
+        ),
+      ],
+    );
+  }
+
+  Widget _infoRow({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required String trailing,
+  }) {
+    return Row(
+      children: <Widget>[
+        _rowIcon(icon),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: TextStyle(fontSize: 13, color: _subColor),
+              ),
+            ],
+          ),
+        ),
+        Text(
+          trailing,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: _subColor,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _tapRow({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    String? trailing,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: <Widget>[
+            _rowIcon(icon),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 13, color: _subColor),
+                  ),
+                ],
+              ),
+            ),
+            if (trailing != null)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: _amber.withOpacity(0.16),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  trailing,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: _amber,
+                  ),
+                ),
+              ),
+            const SizedBox(width: 4),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 20,
+              color: _subColor,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _rowIcon(IconData icon) {
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: _amber.withOpacity(0.16),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Icon(icon, size: 18, color: _amber),
+    );
+  }
+}
+
+class _SegmentOption<T> {
+  const _SegmentOption({
+    required this.value,
+    required this.icon,
+    required this.label,
+  });
+
+  final T value;
+  final IconData icon;
+  final String label;
+}

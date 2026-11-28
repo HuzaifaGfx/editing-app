@@ -1,24 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'template_data.dart';
+
 const _amber = Color(0xFFF59E0B);
-
-class _Template {
-  const _Template({
-    required this.id,
-    required this.name,
-    required this.size,
-    required this.category,
-    required this.base,
-    required this.accent,
-  });
-
-  final String id;
-  final String name;
-  final String size;
-  final String category;
-  final Color base;
-  final Color accent;
-}
 
 const _categories = <String>[
   'All',
@@ -31,112 +15,22 @@ const _categories = <String>[
   'CV',
 ];
 
-const _templates = <_Template>[
-  _Template(
-    id: 'eid-post',
-    name: 'Eid Post',
-    size: '9:16 · Story',
-    category: 'Eid & Ramadan',
-    base: Color(0xFFB45309),
-    accent: Color(0xFFF59E0B),
-  ),
-  _Template(
-    id: 'ramadan-kareem',
-    name: 'Ramadan Kareem',
-    size: '1:1 · Post',
-    category: 'Eid & Ramadan',
-    base: Color(0xFF065F46),
-    accent: Color(0xFF10B981),
-  ),
-  _Template(
-    id: 'shaadi-card',
-    name: 'Shaadi Card',
-    size: 'A4 · Print',
-    category: 'Shaadi',
-    base: Color(0xFF7C2D12),
-    accent: Color(0xFFEA580C),
-  ),
-  _Template(
-    id: 'mehndi-night',
-    name: 'Mehndi Night',
-    size: '9:16 · Story',
-    category: 'Shaadi',
-    base: Color(0xFF9D174D),
-    accent: Color(0xFFF472B6),
-  ),
-  _Template(
-    id: 'sale-poster',
-    name: 'Sale Poster',
-    size: '1:1 · Post',
-    category: 'Social',
-    base: Color(0xFF1E3A5F),
-    accent: Color(0xFF38BDF8),
-  ),
-  _Template(
-    id: 'business-card',
-    name: 'Business Card',
-    size: '3.5 × 2 in · Print',
-    category: 'Business',
-    base: Color(0xFF44403C),
-    accent: Color(0xFFF59E0B),
-  ),
-  _Template(
-    id: 'urdu-quote',
-    name: 'Urdu Quote',
-    size: '1:1 · Post',
-    category: 'Quotes',
-    base: Color(0xFF78350F),
-    accent: Color(0xFFFBBF24),
-  ),
-  _Template(
-    id: 'motivational-quote',
-    name: 'Motivational Quote',
-    size: '9:16 · Story',
-    category: 'Social',
-    base: Color(0xFF0F766E),
-    accent: Color(0xFF2DD4BF),
-  ),
-  _Template(
-    id: 'birthday-card',
-    name: 'Birthday Card',
-    size: '9:16 · Story',
-    category: 'Birthday',
-    base: Color(0xFF9D174D),
-    accent: Color(0xFFF9A8D4),
-  ),
-  _Template(
-    id: 'birthday-invite',
-    name: 'Birthday Invite',
-    size: 'A4 · Print',
-    category: 'Birthday',
-    base: Color(0xFF92400E),
-    accent: Color(0xFFF59E0B),
-  ),
-  _Template(
-    id: 'cv-modern',
-    name: 'Modern CV',
-    size: 'A4 · Print',
-    category: 'CV',
-    base: Color(0xFF1E3A5F),
-    accent: Color(0xFF60A5FA),
-  ),
-  _Template(
-    id: 'cv-simple',
-    name: 'Simple CV',
-    size: 'A4 · Print',
-    category: 'CV',
-    base: Color(0xFF44403C),
-    accent: Color(0xFFA8A29E),
-  ),
-];
-
 /// Templates browser: search + category chips filter a grid of 12
-/// placeholder templates. Pure UI — tapping a card calls [onUseTemplate]
-/// with the template id.
+/// placeholder templates (colours from the shared [qalamixTemplates]
+/// source, so Home and Templates can never disagree). Pure UI — tapping
+/// a card opens the detail screen ([onOpenTemplate]); "Use this template"
+/// inside the detail calls [onUseTemplate] with the template id.
 class QalamixTemplatesScreen extends StatefulWidget {
-  const QalamixTemplatesScreen({super.key, required this.onUseTemplate});
+  const QalamixTemplatesScreen({
+    super.key,
+    required this.onUseTemplate,
+    this.onOpenTemplate,
+  });
 
   final ValueChanged<String> onUseTemplate;
+
+  /// Card tap → detail screen. Null falls back to [onUseTemplate].
+  final ValueChanged<String>? onOpenTemplate;
 
   @override
   State<QalamixTemplatesScreen> createState() =>
@@ -146,10 +40,17 @@ class QalamixTemplatesScreen extends StatefulWidget {
 class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
   String _selectedCategory = 'All';
   String _query = '';
+  final TextEditingController _searchController = TextEditingController();
 
-  List<_Template> get _filtered {
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  List<QalamixTemplate> get _filtered {
     final query = _query.trim().toLowerCase();
-    return _templates.where((template) {
+    return qalamixTemplates.where((template) {
       final matchesCategory = _selectedCategory == 'All' ||
           template.category == _selectedCategory;
       final matchesQuery =
@@ -163,11 +64,21 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
     final colorScheme = Theme.of(context).colorScheme;
     final filtered = _filtered;
     return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Text(
+            'Templates',
+            style: TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w800,
+              color: colorScheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 12),
           SearchBar(
+            controller: _searchController,
             hintText: 'Search templates',
             leading: const Icon(Icons.search_rounded),
             elevation: const WidgetStatePropertyAll(0),
@@ -234,7 +145,14 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
                 final template = filtered[index];
                 return _TemplateCard(
                   template: template,
-                  onTap: () => widget.onUseTemplate(template.id),
+                  onTap: () {
+                    final open = widget.onOpenTemplate;
+                    if (open != null) {
+                      open(template.id);
+                    } else {
+                      widget.onUseTemplate(template.id);
+                    }
+                  },
                 );
               },
             ),
@@ -246,6 +164,7 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
 
   Widget _buildEmptyState(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final query = _query.trim();
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
@@ -258,7 +177,9 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'No templates in this category yet',
+            query.isEmpty
+                ? 'No templates in this category yet'
+                : 'No results for \'$query\'',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 15,
@@ -268,28 +189,56 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Try another category',
+            query.isEmpty
+                ? 'Try another category'
+                : 'Try a different search or category',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 13,
               color: colorScheme.onSurfaceVariant,
             ),
           ),
+          if (query.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () {
+                _searchController.clear();
+                setState(() => _query = '');
+              },
+              style: FilledButton.styleFrom(
+                backgroundColor: _amber,
+                foregroundColor: const Color(0xFF1C1917),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              child: const Text(
+                'Clear search',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
+/// Placeholder card art: a 3-stop gradient (base → mid → accent), two
+/// decorative translucent-white circles, and — for Urdu templates — a
+/// real Urdu sample word in the bundled Nastaliq face. The name appears
+/// only ONCE, below the block (14px w600); inside the block is artwork.
 class _TemplateCard extends StatelessWidget {
   const _TemplateCard({required this.template, required this.onTap});
 
-  final _Template template;
+  final QalamixTemplate template;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final mid = Color.lerp(template.base, template.accent, 0.5)!;
+    final urduWord = template.urduWord;
     return Material(
       color: Colors.transparent,
       clipBehavior: Clip.antiAlias,
@@ -305,37 +254,57 @@ class _TemplateCard extends StatelessWidget {
                 children: [
                   Container(
                     decoration: BoxDecoration(
-                      color: template.base,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [template.base, mid, template.accent],
+                      ),
                       borderRadius: BorderRadius.circular(20),
                     ),
                   ),
                   Positioned(
-                    right: -24,
-                    top: -24,
+                    right: -28,
+                    top: -28,
                     child: Container(
-                      width: 96,
-                      height: 96,
+                      width: 110,
+                      height: 110,
                       decoration: BoxDecoration(
-                        color: template.accent.withOpacity(0.45),
+                        color: Colors.white.withOpacity(0.22),
                         shape: BoxShape.circle,
                       ),
                     ),
                   ),
                   Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: 12,
-                    child: Text(
-                      template.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
+                    left: -20,
+                    bottom: -32,
+                    child: Container(
+                      width: 84,
+                      height: 84,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.14),
+                        shape: BoxShape.circle,
                       ),
                     ),
                   ),
+                  if (urduWord != null)
+                    Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          urduWord,
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'NotoNastaliqUrdu',
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                            height: 2.0,
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
