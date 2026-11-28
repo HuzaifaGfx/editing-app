@@ -11,13 +11,23 @@
 /// paywall) instead of [onApply]. Note: no Pro flag exists in the app yet,
 /// so the coordinator passes `isPro: false` until the paywall lands.
 ///
-/// The sheet only collects the choices and reports them via [onApply].
-/// The actual batch processing is 3 Dec engine work.
+/// The sheet only collects the choices and reports them via [onApply] —
+/// and the batch itself is REAL, not a stub: the coordinator
+/// (`_applyBatchEdit` / `_applyBatchRequestToProject` in
+/// `studio_screen.dart`) applies the chosen preset's real
+/// [FilterSettings] to every image layer, resizes the page to the chosen
+/// dimensions, runs the real ML Kit background remover for the
+/// 'Remove BG' preset, saves each project, and reports honest per-photo
+/// progress. It runs in the FOREGROUND, sequentially, one project at a
+/// time — there is no background queue, and the sheet does not pretend
+/// there is one. The watermark toggle has no feature to apply to yet;
+/// the coordinator reports it as skipped in its completion message,
+/// never as applied.
 ///
 /// [ExportQueueRow]: "Exporting 3 of 5 — keep editing" with a progress bar
 /// and a smart suggestion line. Pure display — the coordinator feeds it
-/// [done]/[total] from the real export queue (no background export exists
-/// in the app yet).
+/// [done]/[total] from the real foreground batch above, so the progress
+/// it shows is honest.
 ///
 /// Wiring (coordinator, from the Projects multi-select bar):
 /// ```dart
@@ -26,7 +36,7 @@
 ///   builder: (_) => BatchEditSheet(
 ///     photos: selectedPhotos, // List<BatchPhotoItem>
 ///     isPro: false, // wire to the Pro paywall state when it lands
-///     onApply: (request) => queueBatch(request), // 3 Dec engine
+///     onApply: (request) => queueBatch(request), // real foreground batch
 ///     onNeedsPro: () => showProPaywall(),
 ///   ),
 /// )
@@ -114,7 +124,9 @@ class BatchEditSheet extends StatefulWidget {
   /// Whether the user has Pro. BG-remover batch needs Pro.
   final bool isPro;
 
-  /// Fires with the collected choices. The engine applies them (3 Dec).
+  /// Fires with the collected choices. The coordinator runs the real
+  /// foreground batch (preset + resize + optional ML Kit BG removal,
+  /// one project at a time, with honest progress).
   final void Function(BatchEditRequest request) onApply;
 
   /// Fires when Apply is tapped on the BG-remover preset without Pro.

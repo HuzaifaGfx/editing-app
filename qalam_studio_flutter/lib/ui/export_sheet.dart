@@ -72,6 +72,11 @@ class ExportRequest {
 /// of the canvas is the coordinator's job (same as the existing export
 /// flow). The sheet never writes files itself.
 ///
+/// [footer] is an optional extra section shown under the main export
+/// button — the coordinator uses it for [MultiSizeExportSection] (see
+/// `multi_size_export.dart`), so one sheet offers both the single export
+/// and the multi-size export instead of two orphaned UIs.
+///
 /// Wiring:
 ///
 /// ```dart
@@ -83,6 +88,15 @@ class ExportRequest {
 ///     // Run the existing export with request.format / request.scale /
 ///     // request.jpgQuality, reframed to request.preset.
 ///   },
+///   // Optional: multi-size export in the same sheet.
+///   footer: MultiSizeExportSection(
+///     isPro: isProUser,
+///     initialSelected: const ['9:16'],
+///     onExportAll: (sizeIds) {
+///       // Run the existing export once per size id, reframed.
+///     },
+///     onNeedsPro: () => showProPaywall(),
+///   ),
 /// );
 /// ```
 class ExportSheet extends StatefulWidget {
@@ -94,6 +108,7 @@ class ExportSheet extends StatefulWidget {
     this.initialScale = 2.0,
     this.initialJpgQuality = 85,
     required this.onExport,
+    this.footer,
   });
 
   /// Canvas size in px, used for the "Original" preset and the estimate.
@@ -107,6 +122,10 @@ class ExportSheet extends StatefulWidget {
 
   final ValueChanged<ExportRequest> onExport;
 
+  /// Optional extra section under the main export button — the
+  /// coordinator passes [MultiSizeExportSection] here.
+  final Widget? footer;
+
   static Future<void> show(
     BuildContext context, {
     required double canvasWidth,
@@ -115,6 +134,7 @@ class ExportSheet extends StatefulWidget {
     double initialScale = 2.0,
     int initialJpgQuality = 85,
     required ValueChanged<ExportRequest> onExport,
+    Widget? footer,
   }) {
     return showModalBottomSheet<void>(
       context: context,
@@ -130,6 +150,7 @@ class ExportSheet extends StatefulWidget {
         initialScale: initialScale,
         initialJpgQuality: initialJpgQuality,
         onExport: onExport,
+        footer: footer,
       ),
     );
   }
@@ -459,6 +480,12 @@ class _ExportSheetState extends State<ExportSheet> {
                 ),
               ),
             ),
+            if (widget.footer != null) ...[
+              const SizedBox(height: 16),
+              Divider(color: colorScheme.outline),
+              const SizedBox(height: 12),
+              widget.footer!,
+            ],
           ],
         ),
       ),

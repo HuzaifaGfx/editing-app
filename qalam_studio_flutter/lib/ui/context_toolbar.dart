@@ -1,21 +1,23 @@
 /// Context toolbar (mockup fix #6, screen ㉔).
 ///
-/// Two pure-UI widgets, both callbacks only — the coordinator owns the
-/// actions and the positioning:
+/// One pure-UI widget, callbacks only — the coordinator owns the actions
+/// and the positioning:
 ///
 /// * [ContextToolbar]: a thin strip above the tool rail that swaps with the
 ///   selection — text selected: Font / Size / Colour / Bold; photo
-///   selected: Crop / Filter / BG remove / Erase; nothing selected: hidden
-///   (returns an empty box).
-/// * [FloatingMiniToolbar]: the dark pill (duplicate / lock / delete) that
-///   floats above the selected element on the canvas. The coordinator
-///   positions it with a [Positioned] over the canvas; this widget only
-///   draws the pill.
+///   selected: Crop / Filter / BG remove; nothing selected: hidden
+///   (returns an empty box). At most 4 actions; Erase was removed on
+///   28 Nov 2026 — the Object Eraser stays hidden until its MI-GAN model
+///   lands (3 Dec), so no chip may offer it.
+///
+/// The floating duplicate / lock / delete pill is GONE (Phase 2, M7):
+/// layer actions live only in the selected-layer action bar
+/// (`_buildSelectedLayerActionBar` in `studio_screen.dart`), so this
+/// file no longer draws it.
 ///
 /// Actions are reported as plain strings via [onAction]:
 /// text — `'font'`, `'size'`, `'colour'`, `'bold'`;
-/// photo — `'crop'`, `'filter'`, `'bg_remove'`, `'erase'`;
-/// floating pill — `'duplicate'`, `'lock'`, `'delete'`.
+/// photo — `'crop'`, `'filter'`, `'bg_remove'`.
 ///
 /// Wiring (coordinator, inside the editor above the rail):
 /// ```dart
@@ -26,11 +28,6 @@
 ///           ? ContextSelection.text
 ///           : ContextSelection.photo,
 ///   onAction: (action) => handleContextAction(action),
-/// )
-/// // ...and over the canvas:
-/// Positioned(
-///   top: selectedTop - 44, left: selectedLeft,
-///   child: FloatingMiniToolbar(onAction: handleContextAction),
 /// )
 /// ```
 library;
@@ -53,7 +50,7 @@ class ContextToolbar extends StatelessWidget {
   final ContextSelection selection;
 
   /// `'font' | 'size' | 'colour' | 'bold'` for text;
-  /// `'crop' | 'filter' | 'bg_remove' | 'erase'` for photos.
+  /// `'crop' | 'filter' | 'bg_remove'` for photos.
   final void Function(String action) onAction;
 
   @override
@@ -72,7 +69,6 @@ class ContextToolbar extends StatelessWidget {
             ('Crop', 'crop', Icons.crop),
             ('Filter', 'filter', Icons.filter),
             ('BG remove', 'bg_remove', Icons.person_remove),
-            ('Erase', 'erase', Icons.auto_fix_high),
           ];
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -96,68 +92,6 @@ class ContextToolbar extends StatelessWidget {
                 onPressed: () => onAction(action),
               ),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Floating dark pill with duplicate / lock / delete. The coordinator
-/// positions it above the selected element on the canvas.
-class FloatingMiniToolbar extends StatelessWidget {
-  const FloatingMiniToolbar({
-    super.key,
-    required this.onAction,
-    this.isLocked = false,
-  });
-
-  /// `'duplicate' | 'lock' | 'delete'`.
-  final void Function(String action) onAction;
-
-  /// Shows the lock icon filled when the selected layer is locked.
-  final bool isLocked;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF1C1917),
-        borderRadius: BorderRadius.circular(999),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.3),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            onPressed: () => onAction('duplicate'),
-            tooltip: 'Duplicate',
-            icon: const Icon(Icons.copy, size: 18),
-            color: Colors.white,
-            constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-          ),
-          IconButton(
-            onPressed: () => onAction('lock'),
-            tooltip: isLocked ? 'Unlock' : 'Lock',
-            icon: Icon(
-              isLocked ? Icons.lock : Icons.lock_open,
-              size: 18,
-            ),
-            color: Colors.white,
-            constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-          ),
-          IconButton(
-            onPressed: () => onAction('delete'),
-            tooltip: 'Delete',
-            icon: const Icon(Icons.delete, size: 18),
-            color: const Color(0xFFFCA5A5),
-            constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-          ),
         ],
       ),
     );

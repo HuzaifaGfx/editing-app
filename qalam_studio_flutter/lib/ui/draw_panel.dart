@@ -3,25 +3,27 @@
 ///
 /// Freehand drawing canvas: finger strokes, colour picker, brush-size
 /// slider, undo stroke, clear. Strokes are drawn live in the panel and
-/// reported via [onStrokesDone].
+/// reported via [onStrokesDone] as a [StoredDrawStrokes] — fractional
+/// points plus the draw-area size, so the coordinator can persist them
+/// in the `.qalamix.json` project file under the optional `paths` field
+/// and draw them onto the export (see `draw_strokes.dart` for the model,
+/// the JSON schema and [renderStrokesOntoImage]).
 ///
-/// Schema finding — read from `lib/models/design_project.dart` and
-/// `lib/engine/layer_canvas.dart` before writing this: [DesignLayer] has
-/// only three kinds (`LayerType.text | image | shape`), and the canvas
-/// renderer only draws shapes whose `shapeKind` is one of `rect`,
-/// `circle`, `arrow`, `double_arrow`, `triangle`, `star`, `line`,
-/// `rounded`. There is NO freehand / path layer kind and no points field,
-/// so strokes CANNOT be saved into a `.qalamix.json` project without a
-/// schema change — and this track must not touch the schema. The panel
-/// therefore keeps strokes in memory for the session and reports them; the
-/// coordinator must NOT write them into the project file. Saving strokes
-/// is a 3 Dec decision (new layer kind + renderer support).
+/// Strokes are NOT lost on save any more: the coordinator stores the
+/// returned [StoredDrawStrokes] on the project (optional `paths` field —
+/// old project files without it still load) and composites them onto the
+/// exported image. Until the export step lands, the coordinator also
+/// keeps its existing fallback of baking strokes into a PNG image layer.
 ///
 /// Wiring (coordinator):
 /// ```dart
 /// DrawPanel(
 ///   imageBytes: photoBytes, // optional background photo to draw on
-///   onStrokesDone: (strokes) => holdStrokesInMemory(strokes),
+///   initialStrokes: project.drawStrokes, // null when the project has none
+///   onStrokesDone: (stored) {
+///     project.drawStrokes = stored; // persist via the `paths` field
+///     saveProject();
+///   },
 ///   onClose: () => closeDrawTool(),
 /// )
 /// ```
@@ -31,81 +33,11 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import 'draw_strokes.dart';
+
+export 'draw_strokes.dart' show DrawStrokesPainter, StoredDrawStrokes, Stroke;
+
 const Color _amber = Color(0xFFF59E0B);
-
-/// One freehand stroke. [points] are fractional (0..1) across the drawing
-/// area, so strokes survive a canvas resize.
-class Stroke {
-  const Stroke({
-    required this.points,
-    required this.color,
-    required this.width,
-  });
-
-  final List<Offset> points;
-  final Color color;
-  final double width;
-}
-
-class _StrokesPainter extends CustomPainter {
-  const _StrokesPainter({required this.strokes, this.current});
-
-  final List<Stroke> strokes;
-  final Stroke? current;
-
-  void _drawStroke(Canvas canvas, Stroke stroke) {
-    if (stroke.points.isEmpty) return;
-    final paint = Paint()
-      ..color = stroke.color
-      ..strokeWidth = stroke.width
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..style = PaintingStyle.stroke;
-    final path = Path()
-      ..moveTo(stroke.points.first.dx, stroke.points.first.dy);
-    for (final point in stroke.points.skip(1)) {
-      path.lineTo(point.dx, point.dy);
-    }
-    canvas.drawPath(path, paint);
-    if (stroke.points.length == 1) {
-      canvas.drawCircle(
-        stroke.points.first,
-        stroke.width / 2,
-        Paint()..color = stroke.color,
-      );
-    }
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    for (final stroke in strokes) {
-      _drawScaled(canvas, size, stroke);
-    }
-    final currentStroke = current;
-    if (currentStroke != null) {
-      _drawScaled(canvas, size, currentStroke);
-    }
-  }
-
-  void _drawScaled(Canvas canvas, Size size, Stroke stroke) {
-    if (stroke.points.isEmpty) return;
-    final scaled = Stroke(
-      points: stroke.points
-          .map(
-            (p) => Offset(p.dx * size.width, p.dy * size.height),
-          )
-          .toList(),
-      color: stroke.color,
-      width: stroke.width,
-    );
-    _drawStroke(canvas, scaled);
-  }
-
-  @override
-  bool shouldRepaint(_StrokesPainter oldDelegate) {
-    return oldDelegate.strokes != strokes || oldDelegate.current != current;
-  }
-}
 
 const List<Color> _kBrushColors = [
   Color(0xFF1C1917),
@@ -122,6 +54,7 @@ class DrawPanel extends StatefulWidget {
   const DrawPanel({
     super.key,
     this.imageBytes,
+    this.initialStrokes,
     required this.onStrokesDone,
     this.onClose,
   });
@@ -129,9 +62,14 @@ class DrawPanel extends StatefulWidget {
   /// Optional background photo to draw on; null draws on a blank canvas.
   final Uint8List? imageBytes;
 
-  /// Fires with the session's strokes when Done is tapped. The strokes
-  /// are NOT saved to the project — see the file doc comment.
-  final void Function(List<Stroke> strokes) onStrokesDone;
+  /// Strokes already saved on the project (from the `paths` field).
+  /// Null (or empty) starts a blank drawing.
+  final StoredDrawStrokes? initialStrokes;
+
+  /// Fires with the session's strokes plus the draw-area size when Done
+  /// is tapped. The coordinator persists the result on the project
+  /// (optional `paths` field) — strokes are no longer session-only.
+  final void Function(StoredDrawStrokes strokes) onStrokesDone;
 
   final VoidCallback? onClose;
 
@@ -140,10 +78,39 @@ class DrawPanel extends StatefulWidget {
 }
 
 class _DrawPanelState extends State<DrawPanel> {
-  final List<Stroke> _strokes = [];
+  late final List<Stroke> _strokes;
   List<Offset> _currentPoints = [];
   Color _color = _kBrushColors[0];
   double _width = 6;
+
+  /// Logical size of the draw area, reported back with the strokes so
+  /// the export renderer can scale brush widths correctly.
+  Size _canvasSize = Size.zero;
+
+  /// True once saved strokes were rescaled to this panel's width
+  /// (only needed when reopening a drawing made at another size).
+  bool _didRescaleInitial = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialStrokes;
+    _strokes = initial == null
+        ? <Stroke>[]
+        : initial.strokes
+            .map(
+              (s) => Stroke(
+                points: List<Offset>.from(s.points),
+                color: s.color,
+                width: s.width,
+              ),
+            )
+            .toList();
+    if (_strokes.isNotEmpty) {
+      _color = _strokes.last.color;
+      _width = _strokes.last.width;
+    }
+  }
 
   Offset _fractional(Offset local, Size size) {
     return Offset(
@@ -151,6 +118,43 @@ class _DrawPanelState extends State<DrawPanel> {
       (local.dy / size.height).clamp(0.0, 1.0),
     );
   }
+
+  /// Rescales saved stroke widths once, the first time the draw area's
+  /// real size is known, so a drawing reopened at a different panel
+  /// width keeps its visual brush weight.
+  void _maybeRescaleInitial(Size size) {
+    if (_didRescaleInitial) return;
+    final initial = widget.initialStrokes;
+    if (initial == null || initial.isEmpty || initial.canvasWidth <= 0) {
+      _didRescaleInitial = true;
+      return;
+    }
+    final scale = size.width / initial.canvasWidth;
+    if ((scale - 1).abs() < 0.01) {
+      _didRescaleInitial = true;
+      return;
+    }
+    _didRescaleInitial = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() {
+        for (var i = 0; i < _strokes.length; i++) {
+          final s = _strokes[i];
+          _strokes[i] = Stroke(
+            points: s.points,
+            color: s.color,
+            width: s.width * scale,
+          );
+        }
+      });
+    });
+  }
+
+  StoredDrawStrokes get _stored => StoredDrawStrokes(
+        canvasWidth: _canvasSize.width,
+        canvasHeight: _canvasSize.height,
+        strokes: List<Stroke>.unmodifiable(_strokes),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -207,6 +211,8 @@ class _DrawPanelState extends State<DrawPanel> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final size = Size(constraints.maxWidth, constraints.maxHeight);
+              _canvasSize = size;
+              _maybeRescaleInitial(size);
               return Container(
                 decoration: BoxDecoration(
                   color: Colors.black.withOpacity(0.04),
@@ -249,7 +255,7 @@ class _DrawPanelState extends State<DrawPanel> {
                         });
                       },
                       child: CustomPaint(
-                        painter: _StrokesPainter(
+                        painter: DrawStrokesPainter(
                           strokes: _strokes,
                           current: _currentPoints.isEmpty
                               ? null
@@ -340,8 +346,8 @@ class _DrawPanelState extends State<DrawPanel> {
         ),
         const SizedBox(height: 4),
         const Text(
-          'Strokes are kept for this session only — the project file has '
-          'no freehand layer kind yet (3 Dec schema decision).',
+          'Strokes are saved with the project and drawn onto the export — '
+          'they no longer vanish on save.',
           style: TextStyle(
             fontFamily: 'PlusJakartaSans',
             fontSize: 11,
@@ -369,9 +375,7 @@ class _DrawPanelState extends State<DrawPanel> {
               child: FilledButton(
                 onPressed: _strokes.isEmpty
                     ? null
-                    : () => widget.onStrokesDone(
-                          List<Stroke>.unmodifiable(_strokes),
-                        ),
+                    : () => widget.onStrokesDone(_stored),
                 style: FilledButton.styleFrom(backgroundColor: _amber),
                 child: Text(
                   'Done (${_strokes.length} stroke${_strokes.length == 1 ? '' : 's'})',

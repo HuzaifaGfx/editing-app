@@ -6,9 +6,11 @@
 /// through unchanged). Urdu preview renders in Noto Nastaliq with
 /// line-height 2.0 and no letter-spacing, per the mockup rule.
 ///
-/// Voice typing: there is no stock Flutter API for speech-to-text and no
-/// new packages are allowed, so the mic button is present (the mockup
-/// shows it) but only shows a SnackBar: "Voice typing is coming on 3 Dec".
+/// Voice typing: REMOVED. There is no stock Flutter API for
+/// speech-to-text and no new packages are allowed, so the mic button
+/// used to sit here showing only a "coming on 3 Dec" SnackBar — a button
+/// that pretends to work. It was removed on 28 Nov 2026; real voice
+/// typing returns with its own package on 3 Dec.
 ///
 /// Wiring (coordinator): drop [RomanUrduTextPanel] into the Text inspector.
 /// `onTextChanged` reports the final layer text: in Roman mode that is the
@@ -243,12 +245,6 @@ class _RomanUrduTextPanelState extends State<RomanUrduTextPanel> {
     _emit();
   }
 
-  void _onMicTap() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Voice typing is coming on 3 Dec')),
-    );
-  }
-
   Widget _toggleButton(RomanUrduScript script, String label) {
     final selected = _script == script;
     return Expanded(
@@ -297,45 +293,28 @@ class _RomanUrduTextPanelState extends State<RomanUrduTextPanel> {
           ),
         ),
         const SizedBox(height: 10),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _controller,
-                onChanged: (_) => setState(_emit),
-                maxLines: 3,
-                minLines: 1,
-                textDirection: isUrdu ? TextDirection.rtl : TextDirection.ltr,
-                style: TextStyle(
-                  fontFamily: isUrdu ? 'NotoNastaliqUrdu' : 'PlusJakartaSans',
-                  fontSize: isUrdu ? 18 : 15,
-                  height: isUrdu ? 2.0 : 1.4,
-                  letterSpacing: 0,
-                ),
-                decoration: InputDecoration(
-                  hintText: _script == RomanUrduScript.roman
-                      ? 'Type Roman — words turn Urdu as you type'
-                      : _script == RomanUrduScript.urdu
-                          ? 'اردو میں لکھیں'
-                          : 'Type here',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-              ),
+        TextField(
+          controller: _controller,
+          onChanged: (_) => setState(_emit),
+          maxLines: 3,
+          minLines: 1,
+          textDirection: isUrdu ? TextDirection.rtl : TextDirection.ltr,
+          style: TextStyle(
+            fontFamily: isUrdu ? 'NotoNastaliqUrdu' : 'PlusJakartaSans',
+            fontSize: isUrdu ? 18 : 15,
+            height: isUrdu ? 2.0 : 1.4,
+            letterSpacing: 0,
+          ),
+          decoration: InputDecoration(
+            hintText: _script == RomanUrduScript.roman
+                ? 'Type Roman — words turn Urdu as you type'
+                : _script == RomanUrduScript.urdu
+                    ? 'اردو میں لکھیں'
+                    : 'Type here',
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
             ),
-            const SizedBox(width: 8),
-            IconButton(
-              onPressed: _onMicTap,
-              tooltip: 'Urdu voice typing',
-              icon: const Icon(Icons.mic),
-              style: IconButton.styleFrom(
-                backgroundColor: _amber.withOpacity(0.14),
-                foregroundColor: const Color(0xFF92400E),
-              ),
-            ),
-          ],
+          ),
         ),
         if (_script == RomanUrduScript.roman) ...[
           const SizedBox(height: 10),

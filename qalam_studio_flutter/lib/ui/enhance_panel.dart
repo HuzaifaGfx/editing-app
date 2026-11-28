@@ -1,8 +1,7 @@
 /// Enhance previews + Save as Look (mockup fix #10, screens ⑩⑪㉗).
 ///
 /// Three live preview thumbnails (Auto / Vivid / Soft) + an Amount slider
-/// 0–100 + "Save as Look" + "Copy edits". Also exposes [PasteEditsButton]
-/// for the Projects multi-select bar.
+/// 0–100 + "Save as Look" + a "Saved looks" list.
 ///
 /// Honest rendering note — read from `lib/engine/enhance.dart` first: the
 /// existing Enhance pipeline is a single baked operation,
@@ -18,22 +17,38 @@
 /// `enhanceImageOffline` and stores the result in the layer's
 /// `enhancedPath`, exactly as the studio does today.
 ///
+/// Save as Look is REAL, not a write-only file: the coordinator writes
+/// one `qalamix_look_<name>.json` file per saved Look (the layer's current
+/// [FilterSettings] as JSON) into the app documents directory, and this
+/// panel lists those files via [SavedLooksStore], lets the user apply one
+/// (through [onApplyLook] — the coordinator sets the layer's filters and
+/// saves) or delete it. A Look is the Adjust grade, not the Enhance
+/// mode/amount — applying it sets the layer's filters, exactly what was
+/// saved. There is no copy/paste-edits path any more: Batch Edit
+/// (`batch_edit.dart`) is the one batch mechanism.
+///
 /// Wiring (coordinator):
 /// ```dart
 /// EnhancePanel(
 ///   imageBytes: photoBytes,
 ///   onApplyEnhance: (mode, amount) => runEnhance(mode, amount),
-///   onSaveLook: (name) => saveLook(name),
-///   onCopyEdits: () => copyEditsToClipboard(),
+///   onSaveLook: (name) => saveLook(name), // writes qalamix_look_<safe>.json
+///   onApplyLook: (filters) {
+///     layer.filters = filters.copy();
+///     saveProject();
+///   },
 /// )
-/// // ...in the Projects multi-select bar:
-/// PasteEditsButton(onPasteEdits: () => pasteCopiedEdits())
 /// ```
 library;
+
+import 'dart:convert';
+import 'dart:io';
 
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../engine/filter_matrix.dart';
 import '../models/design_project.dart';
@@ -79,6 +94,92 @@ FilterSettings _previewSettings(EnhanceMode mode, double amount) {
   }
 }
 
+/// One saved Look: a name and the [FilterSettings] grade saved under it.
+class SavedLook {
+  const SavedLook({required this.name, required this.filters});
+
+  /// Display name — the safe file-name form (`qalamix_look_<name>.json`
+  /// with the prefix/suffix stripped). Non-alphanumeric characters were
+  /// replaced with `_` when the Look was saved, so this is approximate.
+  final String name;
+
+  final FilterSettings filters;
+}
+
+/// Reads/writes the saved-Looks files in the app documents directory.
+///
+/// File layout (shared with the coordinator's save path — the coordinator
+/// writes via `QalamixFlagStore.write`, this store only reads/lists):
+/// one `qalamix_look_<safe>.json` file per Look, where `<safe>` is the
+/// name with `[^A-Za-z0-9_-]` replaced by `_`, containing the
+/// [FilterSettings] JSON. Every call is best-effort and never throws.
+class SavedLooksStore {
+  const SavedLooksStore._();
+
+  static const String _prefix = 'qalamix_look_';
+  static const String _suffix = '.json';
+
+  /// The file name for a Look name — the same rule the coordinator uses
+  /// when saving, so list/save/delete always agree.
+  static String fileNameFor(String name) {
+    final safe = name.trim().replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    return '$_prefix$safe$_suffix';
+  }
+
+  /// All saved Looks, newest file first. Files that fail to decode are
+  /// skipped (a half-written Look never breaks the list).
+  static Future<List<SavedLook>> list() async {
+    try {
+      final docsDir = await getApplicationDocumentsDirectory();
+      final dir = Directory(docsDir.path);
+      if (!dir.existsSync()) return <SavedLook>[];
+      final files = dir
+          .listSync()
+          .whereType<File>()
+          .where((f) {
+            final base = p.basename(f.path);
+            return base.startsWith(_prefix) && base.endsWith(_suffix);
+          })
+          .toList()
+        ..sort((a, b) => b
+            .lastModifiedSync()
+            .compareTo(a.lastModifiedSync()));
+      final looks = <SavedLook>[];
+      for (final file in files) {
+        try {
+          final raw = file.readAsStringSync();
+          final map = jsonDecode(raw) as Map<String, dynamic>;
+          final base = p.basename(file.path);
+          final name =
+              base.substring(_prefix.length, base.length - _suffix.length);
+          if (name.isEmpty) continue;
+          looks.add(
+            SavedLook(name: name, filters: FilterSettings.fromJson(map)),
+          );
+        } catch (_) {
+          // Skip a single bad file; the rest of the list still shows.
+        }
+      }
+      return looks;
+    } catch (_) {
+      return <SavedLook>[];
+    }
+  }
+
+  /// Deletes one saved Look file. Returns true when a file was removed.
+  static Future<bool> delete(SavedLook look) async {
+    try {
+      final docsDir = await getApplicationDocumentsDirectory();
+      final file = File(p.join(docsDir.path, fileNameFor(look.name)));
+      if (!file.existsSync()) return false;
+      await file.delete();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
 class EnhancePanel extends StatefulWidget {
   const EnhancePanel({
     super.key,
@@ -87,7 +188,7 @@ class EnhancePanel extends StatefulWidget {
     this.initialAmount = 60,
     required this.onApplyEnhance,
     required this.onSaveLook,
-    required this.onCopyEdits,
+    this.onApplyLook,
   });
 
   /// Photo bytes for the preview thumbnails; null shows placeholders.
@@ -103,12 +204,15 @@ class EnhancePanel extends StatefulWidget {
   /// itself has a fixed strength today.
   final void Function(EnhanceMode mode, double amount) onApplyEnhance;
 
-  /// "Save as Look" with the name the user typed. The saved Look appears
-  /// first in the Effects / Looks row (coordinator-owned).
-  final void Function(String name) onSaveLook;
+  /// "Save as Look" with the name the user typed. The coordinator writes
+  /// `qalamix_look_<safe>.json` (the layer's current filters as JSON);
+  /// the panel awaits it and then refreshes the saved-Looks list below.
+  final Future<void> Function(String name) onSaveLook;
 
-  /// Copies the current edits so they can be pasted from Projects.
-  final VoidCallback onCopyEdits;
+  /// Applies a saved Look's filters to the current layer. When null the
+  /// saved-Looks list still shows, but Apply is disabled — the
+  /// coordinator must pass this for the loader to be usable.
+  final ValueChanged<FilterSettings>? onApplyLook;
 
   @override
   State<EnhancePanel> createState() => _EnhancePanelState();
@@ -118,18 +222,50 @@ class _EnhancePanelState extends State<EnhancePanel> {
   late EnhanceMode _mode;
   late double _amount;
   final TextEditingController _lookNameController = TextEditingController();
+  List<SavedLook> _savedLooks = <SavedLook>[];
+  bool _savingLook = false;
 
   @override
   void initState() {
     super.initState();
     _mode = widget.initialMode;
     _amount = widget.initialAmount;
+    _refreshLooks();
   }
 
   @override
   void dispose() {
     _lookNameController.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshLooks() async {
+    final looks = await SavedLooksStore.list();
+    if (!mounted) return;
+    setState(() => _savedLooks = looks);
+  }
+
+  Future<void> _saveLook() async {
+    final name = _lookNameController.text.trim();
+    if (name.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Type a name for the Look first'),
+        ),
+      );
+      return;
+    }
+    setState(() => _savingLook = true);
+    await widget.onSaveLook(name);
+    if (!mounted) return;
+    _lookNameController.clear();
+    setState(() => _savingLook = false);
+    await _refreshLooks();
+  }
+
+  Future<void> _deleteLook(SavedLook look) async {
+    await SavedLooksStore.delete(look);
+    await _refreshLooks();
   }
 
   Widget _previewThumb(EnhanceMode mode) {
@@ -290,22 +426,11 @@ class _EnhancePanelState extends State<EnhancePanel> {
             ),
             const SizedBox(width: 8),
             FilledButton.icon(
-              onPressed: () {
-                final name = _lookNameController.text.trim();
-                if (name.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Type a name for the Look first'),
-                    ),
-                  );
-                  return;
-                }
-                widget.onSaveLook(name);
-              },
+              onPressed: _savingLook ? null : _saveLook,
               icon: const Icon(Icons.star, size: 16),
-              label: const Text(
-                'Save as Look',
-                style: TextStyle(
+              label: Text(
+                _savingLook ? 'Saving…' : 'Save as Look',
+                style: const TextStyle(
                   fontFamily: 'PlusJakartaSans',
                   fontWeight: FontWeight.w800,
                 ),
@@ -314,49 +439,98 @@ class _EnhancePanelState extends State<EnhancePanel> {
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: widget.onCopyEdits,
-          icon: const Icon(Icons.copy, size: 16),
-          label: const Text(
-            'Copy edits',
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            const Text(
+              'Saved looks',
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              _savedLooks.isEmpty
+                  ? 'none yet — save one above'
+                  : '${_savedLooks.length} saved',
+              style: const TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF92400E),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (_savedLooks.isEmpty)
+          const Text(
+            'A saved Look stores this photo\'s current Adjust grade. '
+            'Apply it to any photo from here.',
             style: TextStyle(
               fontFamily: 'PlusJakartaSans',
-              fontWeight: FontWeight.w700,
+              fontSize: 11,
+              color: Colors.black54,
             ),
-          ),
-        ),
+          )
+        else
+          for (final look in _savedLooks)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.black12),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.star, size: 16, color: _amber),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        look.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: widget.onApplyLook == null
+                          ? null
+                          : () => widget.onApplyLook!(look.filters),
+                      child: const Text(
+                        'Apply',
+                        style: TextStyle(
+                          fontFamily: 'PlusJakartaSans',
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => _deleteLook(look),
+                      tooltip: 'Delete look',
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      color: Colors.red,
+                      constraints: const BoxConstraints(
+                        minWidth: 36,
+                        minHeight: 36,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
       ],
-    );
-  }
-}
-
-/// "Paste edits" button for the Projects multi-select bar. Pairs with
-/// [EnhancePanel.onCopyEdits]: edits copied in the editor are pasted onto
-/// the selected projects here.
-class PasteEditsButton extends StatelessWidget {
-  const PasteEditsButton({
-    super.key,
-    required this.onPasteEdits,
-    this.enabled = true,
-  });
-
-  final VoidCallback onPasteEdits;
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    return TextButton.icon(
-      onPressed: enabled ? onPasteEdits : null,
-      icon: const Icon(Icons.content_paste, size: 16),
-      label: const Text(
-        'Paste edits',
-        style: TextStyle(
-          fontFamily: 'PlusJakartaSans',
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-      style: TextButton.styleFrom(foregroundColor: _amber),
     );
   }
 }

@@ -20,10 +20,16 @@ const _amberDark = Color(0xFFB45309);
 /// Gentle exit: the ✕ button does NOT close straight away — it opens the
 /// [PaywallExitSheet] ("No worries 🙂 … Go back / Keep free").
 ///
-/// **No real purchase code.** The CTA calls [onChoosePlan] with
-/// `'monthly'` or `'yearly'`; payment integration is 3 Dec work. The
-/// coordinator shows a "payments open on 3 Dec" note (or its own stub)
-/// from that callback until then.
+/// **No real purchase code, and the CTA never pretends to buy.**
+/// Real payments need Play Billing (3 Dec work). Until the coordinator
+/// passes `paymentsAvailable: true`, the screen shows an amber banner —
+/// "Pro payments open with the Play Store launch — prices below are a
+/// preview. Nothing is charged today." — the trial timeline says charging
+/// starts only once payments open, and the CTA is DISABLED with the label
+/// "Pro opens with the Play Store launch". [onChoosePlan] only fires once
+/// payments are available, so no tap can produce a fake purchase
+/// SnackBar. The coordinator's current `_onChoosePlan` already answers
+/// with an honest "Pro is coming on 3 Dec" note; it needs no change.
 ///
 /// Wiring:
 ///
@@ -47,16 +53,23 @@ class ProPaywallScreen extends StatefulWidget {
     this.initialPlanId = 'monthly',
     required this.onChoosePlan,
     this.onKeepFree,
+    this.paymentsAvailable = false,
   });
 
   /// 'monthly' (pre-selected, as in the mockup) or 'yearly'.
   final String initialPlanId;
 
   /// Called with 'monthly' or 'yearly' when the user taps the CTA.
+  /// Only fires while [paymentsAvailable] is true — until Play Billing
+  /// lands (3 Dec) the CTA is disabled and this never fires.
   final ValueChanged<String> onChoosePlan;
 
   /// Called when the user leaves via "Keep free" in the exit sheet.
   final VoidCallback? onKeepFree;
+
+  /// True once Play Billing is wired up (3 Dec). False (default) means
+  /// the paywall is a pricing preview: banner shown, CTA disabled.
+  final bool paymentsAvailable;
 
   @override
   State<ProPaywallScreen> createState() => _ProPaywallScreenState();
@@ -301,6 +314,27 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
                   color: colorScheme.onSurfaceVariant,
                 ),
               ),
+              if (!widget.paymentsAvailable) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: _amber.withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Text(
+                    'Pro payments open with the Play Store launch — '
+                    'prices below are a preview. Nothing is charged today.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF92400E),
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
               _planCard(
                 id: 'monthly',
@@ -327,8 +361,13 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
               _timelineRow(
                   '5', 'Day 5', 'A reminder arrives — nothing charged yet'),
               const SizedBox(height: 8),
-              _timelineRow('7', 'Day 7',
-                  'The trial ends — you are charged then, and can cancel before that'),
+              _timelineRow(
+                '7',
+                'Day 7',
+                widget.paymentsAvailable
+                    ? 'The trial ends — you are charged then, and can cancel before that'
+                    : 'The trial ends — charging starts only once payments open',
+              ),
               const SizedBox(height: 14),
               Container(
                 width: double.infinity,
@@ -380,26 +419,37 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(
-                  onPressed: () => widget.onChoosePlan(_planId),
+                  onPressed: widget.paymentsAvailable
+                      ? () => widget.onChoosePlan(_planId)
+                      : null,
                   style: FilledButton.styleFrom(
                     backgroundColor: _amber,
                     foregroundColor: const Color(0xFF1C1917),
+                    disabledBackgroundColor:
+                        colorScheme.onSurface.withOpacity(0.12),
+                    disabledForegroundColor:
+                        colorScheme.onSurface.withOpacity(0.5),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  child: const Text(
-                    'Try free for 7 days',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                  child: Text(
+                    widget.paymentsAvailable
+                        ? 'Try free for 7 days'
+                        : 'Pro opens with the Play Store launch',
+                    style: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w800),
                   ),
                 ),
               ),
               const SizedBox(height: 8),
-              const Center(
+              Center(
                 child: Text(
-                  'No charge for 7 days • Cancel anytime',
-                  style: TextStyle(
+                  widget.paymentsAvailable
+                      ? 'No charge for 7 days • Cancel anytime'
+                      : 'No payment is taken — Pro is not for sale yet',
+                  style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
                   ),
@@ -513,13 +563,19 @@ class PaywallTriggers {
 
   /// Pushes the paywall. The coordinator wires [onChoosePlan] to the
   /// 3 Dec payment flow; until then it should show a short note.
+  /// Pass [paymentsAvailable] true only once Play Billing is wired up —
+  /// until then the paywall is a pricing preview with a disabled CTA.
   static Future<String?> show(
     BuildContext context, {
     required ValueChanged<String> onChoosePlan,
+    bool paymentsAvailable = false,
   }) {
     return Navigator.of(context).push<String>(
       MaterialPageRoute<String>(
-        builder: (_) => ProPaywallScreen(onChoosePlan: onChoosePlan),
+        builder: (_) => ProPaywallScreen(
+          onChoosePlan: onChoosePlan,
+          paymentsAvailable: paymentsAvailable,
+        ),
       ),
     );
   }
@@ -530,16 +586,26 @@ class PaywallTriggers {
   static Future<String?> showIfLockedFeature(
     BuildContext context, {
     required ValueChanged<String> onChoosePlan,
+    bool paymentsAvailable = false,
   }) {
-    return show(context, onChoosePlan: onChoosePlan);
+    return show(
+      context,
+      onChoosePlan: onChoosePlan,
+      paymentsAvailable: paymentsAvailable,
+    );
   }
 
   /// Call when the user taps the PRO crown anywhere in the app.
   static Future<String?> showFromCrown(
     BuildContext context, {
     required ValueChanged<String> onChoosePlan,
+    bool paymentsAvailable = false,
   }) {
-    return show(context, onChoosePlan: onChoosePlan);
+    return show(
+      context,
+      onChoosePlan: onChoosePlan,
+      paymentsAvailable: paymentsAvailable,
+    );
   }
 
   /// Call after every successful export. The export counter is persisted
@@ -550,12 +616,17 @@ class PaywallTriggers {
   static Future<bool> showAfterExport(
     BuildContext context, {
     required ValueChanged<String> onChoosePlan,
+    bool paymentsAvailable = false,
   }) async {
     final count = await QalamixFlagStore.readInt(_exportCountFile);
     final next = count + 1;
     await QalamixFlagStore.writeInt(_exportCountFile, next);
     if (next == 2) {
-      await show(context, onChoosePlan: onChoosePlan);
+      await show(
+        context,
+        onChoosePlan: onChoosePlan,
+        paymentsAvailable: paymentsAvailable,
+      );
       return true;
     }
     return false;

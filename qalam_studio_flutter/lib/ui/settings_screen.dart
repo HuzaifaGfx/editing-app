@@ -16,6 +16,10 @@
 ///   `appTrueBlackMode.value = next; unawaited(saveAppTrueBlackMode(next));`
 ///   (turning true black on while Light is active also switches the theme
 ///   to Dark — true black only has an effect in dark mode).
+///   Margin guides ([marginGuides] / [onMarginGuidesChanged]) live here
+///   too — moved from the More sheet on 28 Nov 2026, where normal users
+///   never toggled them. The row is hidden when [onMarginGuidesChanged]
+///   is null; the coordinator wires it to the studio's `_showGuides`.
 /// * Export — there is NO persisted export-defaults store in the app today:
 ///   the export sheet in `studio_screen.dart` starts from PNG / JPG
 ///   quality 85 on every open, and `_executeExport` takes
@@ -90,6 +94,8 @@ class SettingsScreen extends StatefulWidget {
     required this.trueBlack,
     required this.onThemeChanged,
     required this.onTrueBlackChanged,
+    this.marginGuides = false,
+    this.onMarginGuidesChanged,
     required this.exportDefaults,
     required this.onExportDefaultsChanged,
     required this.cacheSizeBytes,
@@ -114,6 +120,14 @@ class SettingsScreen extends StatefulWidget {
 
   /// Called when the user toggles true black.
   final ValueChanged<bool> onTrueBlackChanged;
+
+  /// Current margin-guides state (safe-margin frame on the canvas).
+  /// Defaults to false; the coordinator passes the studio's `_showGuides`.
+  final bool marginGuides;
+
+  /// Called when the user toggles margin guides. When null the row is
+  /// hidden (same pattern as [onHelpTap]).
+  final ValueChanged<bool>? onMarginGuidesChanged;
 
   /// Current export defaults (format + JPG quality).
   final ExportDefaults exportDefaults;
@@ -254,6 +268,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: widget.trueBlack,
                 onChanged: widget.onTrueBlackChanged,
               ),
+              if (widget.onMarginGuidesChanged != null) ...[
+                const SizedBox(height: 4),
+                _switchRow(
+                  icon: Icons.crop_free_rounded,
+                  title: 'Margin guides',
+                  subtitle:
+                      'Show the safe-margin frame on the canvas.',
+                  value: widget.marginGuides,
+                  onChanged: widget.onMarginGuidesChanged!,
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 20),

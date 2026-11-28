@@ -25,7 +25,6 @@ import '../storage/local_project_store.dart';
 import 'image_crop_sheet.dart';
 import 'add_panel.dart';
 import 'adjust_panel.dart';
-import 'ai_tools_sheet.dart';
 import 'batch_edit.dart';
 import 'bg_finish.dart';
 import 'bg_remover_flow.dart';
@@ -35,21 +34,23 @@ import 'context_toolbar.dart';
 import 'create_chooser.dart';
 import 'docs_tools_screen.dart';
 import 'draw_panel.dart';
+import 'draw_strokes.dart';
 import 'edit_stack.dart';
-import 'effects_panel.dart';
 import 'enhance_panel.dart';
+import 'export_sheet.dart';
 import 'flag_store.dart';
 import 'font_picker.dart';
 import 'home_polish.dart';
 import 'home_screen.dart';
+import 'looks_sheet.dart';
+import 'selective_edits.dart';
 import 'motion.dart';
+import 'multi_size_export.dart';
 import 'new_project_sheet.dart';
-import 'object_eraser_screen.dart';
 import 'onboarding_screen.dart';
 import 'paywall_screen.dart';
 import 'pdf_import.dart';
 import 'roman_urdu.dart';
-import 'selective_edits.dart';
 import 'settings_screen.dart';
 import 'share_card.dart';
 import 'styles_panel.dart';
@@ -63,10 +64,55 @@ class _JpgEncodeRequest {
   final int quality;
 }
 
+/// THE one canvas-size list (Phase 2, M9): the Tab 0 presets, the
+/// Create chooser size row and the export presets all resolve here.
+/// A4 is 992×1403 — the size the Pages view, business templates and PDF
+/// export already use; the Create chooser's outlier (1654×2339) is gone.
+/// (ExportSheet's presets are OUTPUT sizes — same aspects, different job
+/// — and map onto this list by aspect.)
+const List<(String, double, double)> kCanvasSizePresets =
+    <(String, double, double)>[
+  ('A4 Doc 992×1403', 992, 1403),
+  ('A4 Landscape 1403×992', 1403, 992),
+  ('Card 1050×600', 1050, 600),
+  ('Poster 900×1200', 900, 1200),
+  ('Square 1080×1080', 1080, 1080),
+  ('Story 1080×1920', 1080, 1920),
+  ('Post 1080×1350', 1080, 1350),
+  ('Wide 1280×720', 1280, 720),
+];
+
 Uint8List? _encodeJpgFromPngIsolate(_JpgEncodeRequest request) {
   final decoded = img.decodePng(request.pngBytes);
   if (decoded == null) return null;
   return Uint8List.fromList(img.encodeJpg(decoded, quality: request.quality));
+}
+
+/// Centre-crops [pngBytes] to [targetAspect] (width / height) for the
+/// multi-size / preset export path. Returns null when no reframe is
+/// needed (aspect already matches, or the bytes do not decode) — the
+/// caller then keeps the original bytes.
+Uint8List? _reframePngToAspect(Uint8List pngBytes, double targetAspect) {
+  if (targetAspect <= 0) return null;
+  final decoded = img.decodePng(pngBytes);
+  if (decoded == null) return null;
+  final currentAspect = decoded.width / decoded.height;
+  if ((currentAspect - targetAspect).abs() < 0.01) return null;
+  late final img.Image cropped;
+  if (currentAspect > targetAspect) {
+    // Too wide — crop the sides.
+    final w = (decoded.height * targetAspect).round();
+    final x = ((decoded.width - w) / 2).round();
+    cropped =
+        img.copyCrop(decoded, x: x, y: 0, width: w, height: decoded.height);
+  } else {
+    // Too tall — crop top and bottom.
+    final h = (decoded.width / targetAspect).round();
+    final y = ((decoded.height - h) / 2).round();
+    cropped =
+        img.copyCrop(decoded, x: 0, y: y, width: decoded.width, height: h);
+  }
+  return Uint8List.fromList(img.encodePng(cropped));
 }
 
 class StudioScreen extends StatefulWidget {
@@ -75,6 +121,10 @@ class StudioScreen extends StatefulWidget {
   @override
   State<StudioScreen> createState() => _StudioScreenState();
 }
+
+/// Phase 3: the bottom panel’s single-purpose content. The 4-tab
+/// inspector is gone — the 5-item rail picks one of these at a time.
+enum _StudioPanel { text, layers, advanced, size }
 
 class _StudioScreenState extends State<StudioScreen>
     with WidgetsBindingObserver {
@@ -147,13 +197,22 @@ class _StudioScreenState extends State<StudioScreen>
   String? _docsTool;
   bool _inStudio = false;
   (int, String)? _studioEntrySnapshot;
-  int _inspectorTab = 0; // 0=Design, 1=Overlay, 2=Effects, 3=Layers
+  // Phase 3: the 4-tab inspector is gone. The bottom panel shows ONE
+  // single-purpose content at a time, picked by the 5-item rail
+  // (Looks / Text / BG Remove / Layers / More). null = panel closed.
+  _StudioPanel? _panelKind;
   bool _sheetExpanded = false;
   bool _sheetAutoExpanded =
-      false; // auto-expand the inspector sheet once, on first studio open
+      false; // auto-open the panel once, on first studio open
   bool _sheetUserCollapsed =
-      false; // user deliberately collapsed the sheet; stop auto-opening on layer select
+      false; // user deliberately collapsed the panel; stop auto-opening on layer select
   bool _sheetTall = false;
+  // Selective Edits state (Advanced panel): the control points and
+  // values the user set. Values apply whole-photo (see
+  // _openSelectiveEditsSheet); points are kept for the 3 Dec engine.
+  List<SelectivePoint> _selectivePoints = const [];
+  SelectiveValues _selectiveValues = const SelectiveValues();
+  SelectiveMaskKind _selectiveMask = SelectiveMaskKind.none;
   Timer? _autosaveTimer;
   Timer? _signSealAutosaveTimer;
   final Map<String, Uint8List> _projectThumbCache = {};
@@ -178,17 +237,32 @@ class _StudioScreenState extends State<StudioScreen>
   DateTime? _lastSavedAt;
   final Set<String> _selectedProjectIds = <String>{};
   bool _projectSelectMode = false;
-  FilterSettings? _copiedFilters;
   StylePreset? _pendingStylePreset;
   final List<EditStep> _editSteps = <EditStep>[];
   final List<EditStep> _redoSteps = <EditStep>[];
   String _exportFormat = 'png';
   int _exportJpgQuality = 85;
+
+  // Pro status: false until real payments land on 3 Dec (the paywall is
+  // honest — `paymentsAvailable: false`). The multi-size export footer
+  // uses it to gate "Export all" behind the paywall sheet.
+  bool _isProUser = false;
+
+  // Looks sheet state (Phase 2, M1/M2): the one preset strip + the one
+  // Enhance. `_currentLookName` / `_adjustValues` mirror the target
+  // image layer's filters; `_enhanceChoice` is the last mode/amount the
+  // user picked (the engine runs on Apply); `_compareHolding` drives
+  // the canvas CompareOverlay while the Looks sheet's Hold button is
+  // held, and `_looksSheetOpen` scopes that override to the sheet.
+  String _currentLookName = 'Original';
+  Map<String, double> _adjustValues = AdjustPanel.defaultValues;
+  (EnhanceMode, double) _enhanceChoice = (EnhanceMode.auto, 60);
+  bool _compareHolding = false;
+  bool _looksSheetOpen = false;
   bool _isMeasuringCache = false;
   int _cacheSizeBytes = 0;
   BackgroundFinish _bgFinish =
       const BackgroundFinish(background: BackgroundChoice.transparent);
-  List<SelectivePoint> _selectiveMaskPoints = <SelectivePoint>[];
   File? _compareOriginalFile;
   bool _compareActive = false;
   bool _isBatchRunning = false;
@@ -247,13 +321,6 @@ class _StudioScreenState extends State<StudioScreen>
   Color _stampInkColor = const Color(0xFF1E3A8A);
   bool _stampShowDate = true;
   bool _stampTransparentBg = true;
-
-  // Apply-to-all images state
-  bool _applyAllBw = false;
-  bool _applyAllGuilloche = false;
-  String _applyAllGuillochePattern = 'banknote';
-  bool _applyAllRemoveWhiteEnabled = false;
-  double _applyAllRemoveWhite = 35.0;
 
   bool get _isDark => Theme.of(context).brightness == Brightness.dark;
   Color get _cardBg => _isDark ? const Color(0xFF1C1917) : Colors.white;
@@ -1231,20 +1298,21 @@ class _StudioScreenState extends State<StudioScreen>
     setState(() {
       _selectedLayerId = id;
       if (id != null) {
-        // Auto-open the sheet on layer select, unless the user deliberately
-        // collapsed it (then it stays collapsed until they re-open it).
-        if (!_sheetUserCollapsed) {
+        // Auto-open the panel on layer select, with the content that
+        // fits the layer (text -> Text, anything else -> Advanced),
+        // unless the user deliberately collapsed it.
+        final kind = _panelKindForLayer(_activeLayer);
+        if (!_sheetUserCollapsed && kind != null) {
+          _panelKind = kind;
           _sheetExpanded = true;
           _sheetTall = false;
         }
       } else {
         _sheetExpanded = false;
         _sheetTall = false;
+        _panelKind = null;
       }
       final l = _activeLayer;
-      if (l != null && l.locked && l.isCanvasBackground && _inspectorTab == 3) {
-        _inspectorTab = 0;
-      }
       if (l != null && l.type == LayerType.text) {
         _textController.text = l.text;
       }
@@ -1340,9 +1408,9 @@ class _StudioScreenState extends State<StudioScreen>
     _restoreEncodedSnapshot(next);
   }
 
-  /// First studio entry in this session auto-expands the inspector sheet so
-  /// the tools are visible right away. Later entries keep the previous
-  /// behaviour (expand only when a layer is already selected).
+  /// First studio entry in this session auto-opens the panel so the
+  /// tools are visible right away. Later entries keep the previous
+  /// behaviour (open only when a layer is already selected).
   bool _sheetExpandedOnStudioEntry() {
     if (_sheetAutoExpanded) return false;
     _sheetAutoExpanded = true;
@@ -1356,7 +1424,13 @@ class _StudioScreenState extends State<StudioScreen>
       }
       _inStudio = true;
       final autoExpandSheet = _sheetExpandedOnStudioEntry();
-      _sheetExpanded = autoExpandSheet || _selectedLayerId != null;
+      if (autoExpandSheet || _selectedLayerId != null) {
+        final kind = _panelKindForLayer(_activeLayer);
+        if (kind != null) {
+          _sheetExpanded = true;
+          _panelKind ??= kind;
+        }
+      }
       _sheetTall = false;
       _sheetUserCollapsed = false;
       if (_activeLayer?.type == LayerType.text) {
@@ -1425,6 +1499,7 @@ class _StudioScreenState extends State<StudioScreen>
           _studioEntrySnapshot = null;
           _sheetExpanded = false;
           _sheetTall = false;
+          _panelKind = null;
         });
       }
       return;
@@ -1439,6 +1514,7 @@ class _StudioScreenState extends State<StudioScreen>
           _studioEntrySnapshot = null;
           _sheetExpanded = false;
           _sheetTall = false;
+          _panelKind = null;
         });
       }
     }
@@ -1679,6 +1755,9 @@ class _StudioScreenState extends State<StudioScreen>
     required bool asPdf,
     bool printPdf = false,
     int jpgQuality = 85,
+    // Output aspect (width / height) for preset / multi-size export.
+    // Null = the canvas aspect, unchanged.
+    double? targetAspect,
   }) async {
     if (asPdf) {
       final safeProj = _safeExportFilePart(_project.name);
@@ -1784,18 +1863,39 @@ class _StudioScreenState extends State<StudioScreen>
         if (pngBytes == null || pngBytes.isEmpty) {
           throw Exception('Canvas render failed');
         }
+        // Phase 2 integration: draw the project's stored freehand strokes
+        // onto the raster before writing the file (the PNG image layer
+        // stays as the fallback — see draw_strokes.dart). Then reframe to
+        // the requested output aspect, if any.
+        var rasterBytes = pngBytes;
+        final storedStrokes = _project.drawStrokes;
+        if (storedStrokes != null && !storedStrokes.isEmpty) {
+          final composited = await renderStrokesOntoImage(
+            imageBytes: rasterBytes,
+            strokes: storedStrokes.strokes,
+            canvasSize: Size(
+              storedStrokes.canvasWidth,
+              storedStrokes.canvasHeight,
+            ),
+          );
+          if (composited != null) rasterBytes = composited;
+        }
+        if (targetAspect != null) {
+          final reframed = _reframePngToAspect(rasterBytes, targetAspect);
+          if (reframed != null) rasterBytes = reframed;
+        }
         final Uint8List outBytes;
         if (format == 'jpg') {
           final jpg = await compute(
             _encodeJpgFromPngIsolate,
-            _JpgEncodeRequest(pngBytes, jpgQuality),
+            _JpgEncodeRequest(rasterBytes, jpgQuality),
           );
           if (jpg == null || jpg.isEmpty) {
             throw Exception('JPG encoding failed');
           }
           outBytes = jpg;
         } else {
-          outBytes = pngBytes;
+          outBytes = rasterBytes;
         }
         final ext = format == 'jpg' ? 'jpg' : 'png';
         final fileName =
@@ -1849,362 +1949,170 @@ class _StudioScreenState extends State<StudioScreen>
     }
   }
 
-  /// Rough export size estimate, shown as "approx." only; never blocks export.
-  String _exportSizeEstimate(String format, double scale, int jpgQuality) {
-    final px = (_page.width * scale) * (_page.height * scale);
-    double bytes;
-    if (format == 'png') {
-      bytes = px * 4; // ~4 bytes/px uncompressed-ish
-    } else if (format == 'jpg') {
-      bytes = px * 0.9 * (jpgQuality / 85);
-    } else {
-      bytes = px * 0.6; // PDF: very rough
+  /// Output aspect (width / height) for an [ExportPreset], or null for
+  /// 'original' (keep the canvas aspect). The other presets reframe the
+  /// raster with a centre-crop (see [_reframePngToAspect]).
+  double? _exportPresetAspect(ExportPreset preset) {
+    if (preset.id == 'original') return null;
+    return preset.width / preset.height;
+  }
+
+  /// Multi-size export: runs the existing export once per size id,
+  /// reframed to that size's aspect (9:16 / 4:5 / 1:1). Sequential,
+  /// foreground — same as the Projects batch edit.
+  Future<void> _exportMultiSize(List<String> sizeIds) async {
+    for (final id in sizeIds) {
+      final option = MultiSizeOption.options.firstWhere(
+        (o) => o.id == id,
+        orElse: () => MultiSizeOption.options.first,
+      );
+      await _executeExport(
+        format: 'png',
+        scale: 2.0,
+        transparent: false,
+        shareOnly: false,
+        asPdf: false,
+        jpgQuality: 85,
+        targetAspect: option.aspectRatio,
+      );
     }
-    if (bytes >= 1024 * 1024)
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
-    return '${bytes.toStringAsFixed(0)} B';
   }
 
+  /// Export entry point (Phase 2 integration, wiring #5): the merged
+  /// [ExportSheet] (JPG/PNG quick path, size presets, live estimate)
+  /// with [MultiSizeExportSection] in its footer. PDF and Print stay
+  /// reachable from the same sheet (footer buttons) — the old inline
+  /// sheet's only PDF/Print path — and the PNG transparent-background
+  /// toggle lives in the footer too.
   Future<void> _showExportOptionsSheet() async {
-    String format = 'png';
-    double scale = 2.0;
-    bool transparent = false;
-    int jpgQuality = 85;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: _cardBg,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            final isPdf = format == 'pdf';
-            return SafeArea(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: _mutedColor.withOpacity(0.4),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: _amber.withOpacity(0.16),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Icon(Icons.download_rounded,
-                              color: _accentText, size: 20),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('Export Options',
-                                  style: TextStyle(
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w700)),
-                              Text(
-                                '${_page.width.round()} × ${_page.height.round()} px · ${(scale).toInt()}x Output',
-                                style:
-                                    TextStyle(fontSize: 12, color: _subColor),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Text('File Format',
-                        style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: _subColor)),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _optionTile(
-                            label: 'PNG (Lossless)',
-                            selected: format == 'png',
-                            onTap: () => setSheetState(() => format = 'png'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _optionTile(
-                            label: 'JPG (Compact)',
-                            selected: format == 'jpg',
-                            onTap: () => setSheetState(() {
-                              format = 'jpg';
-                              transparent = false;
-                            }),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _optionTile(
-                            label: 'PDF',
-                            selected: isPdf,
-                            onTap: () => setSheetState(() {
-                              format = 'pdf';
-                              transparent = false;
-                            }),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Text('Resolution Scale',
-                        style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: _subColor)),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        for (final s in [1.0, 2.0, 3.0]) ...[
-                          Expanded(
-                            child: _optionTile(
-                              label: s == 1.0
-                                  ? '1x Std'
-                                  : (s == 2.0 ? '2x HD' : '3x Ultra'),
-                              selected: scale == s,
-                              onTap: () => setSheetState(() => scale = s),
-                            ),
-                          ),
-                          if (s != 3.0) const SizedBox(width: 8),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      'Estimated file size: approx. ${_exportSizeEstimate(format, scale, jpgQuality)}',
-                      style: TextStyle(fontSize: 12, color: _subColor),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Icon(Icons.verified_outlined,
-                            size: 14, color: _accentText),
-                        const SizedBox(width: 4),
-                        Text(
-                          'No watermark — free',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: _accentText,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (format == 'jpg') ...[
-                      const SizedBox(height: 14),
-                      Text('JPG Quality',
-                          style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: _subColor)),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          for (final q in [
-                            (95, 'High 95'),
-                            (85, 'Balanced 85'),
-                            (70, 'Compact 70')
-                          ]) ...[
-                            Expanded(
-                              child: _optionTile(
-                                label: q.$2,
-                                selected: jpgQuality == q.$1,
-                                onTap: () =>
-                                    setSheetState(() => jpgQuality = q.$1),
-                              ),
-                            ),
-                            if (q.$1 != 70) const SizedBox(width: 8),
-                          ],
-                        ],
-                      ),
-                    ],
-                    if (format == 'png') ...[
-                      const SizedBox(height: 8),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: _inputBg,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: _borderColor),
-                        ),
-                        child: SwitchListTile(
-                          dense: true,
-                          title: const Text('Transparent Background',
-                              style: TextStyle(
-                                  fontSize: 13, fontWeight: FontWeight.w600)),
-                          subtitle: Text('Export overlays without canvas fill',
-                              style: TextStyle(fontSize: 11, color: _subColor)),
-                          value: transparent,
-                          activeColor: _amber,
-                          onChanged: (v) =>
-                              setSheetState(() => transparent = v),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 16),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: _inkPrimary,
-                          foregroundColor: _onInkPrimary,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          _executeExport(
-                            format: format,
-                            scale: scale,
-                            transparent: transparent,
-                            shareOnly: false,
-                            asPdf: isPdf,
-                            jpgQuality: jpgQuality,
-                          );
-                        },
-                        icon: const Icon(Icons.save_alt_rounded, size: 19),
-                        label: Text(
-                          isPdf ? 'Download PDF' : 'Save to Gallery',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 13),
-                          side: BorderSide(color: _borderColor),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          _executeExport(
-                            format: format,
-                            scale: scale,
-                            transparent: transparent,
-                            shareOnly: true,
-                            asPdf: isPdf,
-                            jpgQuality: jpgQuality,
-                          );
-                        },
-                        icon: const Icon(Icons.share_outlined, size: 18),
-                        label: Text(isPdf ? 'Share PDF' : 'Share'),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          side: BorderSide(color: _borderColor),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          _shareProjectFile(_project);
-                        },
-                        icon: Icon(Icons.folder_shared_outlined,
-                            size: 18, color: _accentText),
-                        label: const Text(
-                            'Share Editable Project (.qalamix.json)'),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Center(
-                      child: TextButton.icon(
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          _executeExport(
-                            format: 'pdf',
-                            scale: scale,
-                            transparent: false,
-                            shareOnly: false,
-                            asPdf: true,
-                            printPdf: true,
-                          );
-                        },
-                        icon: Icon(Icons.print_outlined,
-                            size: 16, color: _subColor),
-                        label: Text('Print',
-                            style: TextStyle(
-                                fontSize: 13,
-                                color: _subColor,
-                                fontWeight: FontWeight.w600)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
+    // Shared with the footer toggle: the old sheet's "Transparent
+    // Background" switch (PNG only). The onExport closure reads the
+    // value the footer last set.
+    var transparent = false;
+    await ExportSheet.show(
+      context,
+      canvasWidth: _page.width,
+      canvasHeight: _page.height,
+      onExport: (request) {
+        unawaited(_executeExport(
+          format: request.format,
+          scale: request.scale,
+          transparent: transparent,
+          shareOnly: false,
+          asPdf: false,
+          jpgQuality: request.jpgQuality,
+          targetAspect: _exportPresetAspect(request.preset),
+        ));
       },
-    );
-  }
-
-  Widget _optionTile({
-    required String label,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? _amberTintBg : _chipBg,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: selected ? _amberTintBorder : _borderColor),
-        ),
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: selected ? _accentText : _textColor,
+      footer: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          StatefulBuilder(
+            builder: (ctx, setFooterState) => SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text('Transparent Background',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              subtitle: const Text('Export overlays without canvas fill',
+                  style: TextStyle(fontSize: 11)),
+              value: transparent,
+              activeColor: _amber,
+              onChanged: (v) => setFooterState(() => transparent = v),
+            ),
           ),
-        ),
+          MultiSizeExportSection(
+            isPro: _isProUser,
+            initialSelected: const ['9:16'],
+            onExportAll: (sizeIds) {
+              // The section does not pop the sheet itself.
+              Navigator.of(context).pop();
+              unawaited(_exportMultiSize(sizeIds));
+            },
+            onNeedsPro: () => _showProPaywall(),
+          ),
+          const SizedBox(height: 8),
+          TextButton.icon(
+            onPressed: () {
+              Navigator.of(context).pop();
+              unawaited(_executeExport(
+                format: 'png',
+                scale: 2.0,
+                transparent: false,
+                shareOnly: false,
+                asPdf: true,
+                jpgQuality: 85,
+              ));
+            },
+            icon: const Icon(Icons.picture_as_pdf_outlined, size: 17),
+            label: const Text('Export as PDF'),
+          ),
+          TextButton.icon(
+            onPressed: () {
+              Navigator.of(context).pop();
+              unawaited(_executeExport(
+                format: 'png',
+                scale: 2.0,
+                transparent: false,
+                shareOnly: false,
+                asPdf: true,
+                printPdf: true,
+                jpgQuality: 85,
+              ));
+            },
+            icon: const Icon(Icons.print_outlined, size: 17),
+            label: const Text('Print'),
+          ),
+        ],
       ),
     );
   }
 
-  Future<void> _importCanvasImage() async {
+  /// ONE photo picker (Phase 2, M5): pick once, ask canvas-vs-overlay
+  /// once, then insert. Replaces the three separate pickers (rail Image,
+  /// Tab 0 Import Canvas Image, More → Canvas Photo) — the photo is
+  /// picked a single time and never re-picked for the second question.
+  Future<void> _addPhoto() async {
     final picked = await _picker.pickImage(source: ImageSource.gallery);
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
+    final asCanvas = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _cardBg,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Add photo',
+            style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700)),
+        content: const Text(
+          'Use the photo as the canvas itself, or as an overlay layer on top?',
+          style: TextStyle(fontSize: 13.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Overlay photo'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: _inkPrimary,
+              foregroundColor: _onInkPrimary,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Canvas photo',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+    if (asCanvas == null || !mounted) return;
+    if (asCanvas) {
+      await _insertCanvasPhoto(picked);
+    } else {
+      await _insertOverlayPhoto(picked);
+    }
+  }
+
+  /// Inserts [picked] as the canvas photo (matches the photo size).
+  Future<void> _insertCanvasPhoto(XFile picked) async {
     final permanentPath = await _persistPickedImageOffline(picked.path);
     final bytes = await File(permanentPath).readAsBytes();
     final decoded = img.decodeImage(bytes);
@@ -2239,16 +2147,15 @@ class _StudioScreenState extends State<StudioScreen>
         _page.layers.insert(0, canvasLayer);
       }
       _selectedLayerId = null;
-      _inspectorTab = 2;
+      _panelKind = _StudioPanel.advanced;
       _sheetExpanded = false;
       _sheetTall = false;
     });
     await _saveCurrentProject(showToast: false);
   }
 
-  Future<void> _addOverlayImage() async {
-    final picked = await _picker.pickImage(source: ImageSource.gallery);
-    if (picked == null) return;
+  /// Inserts [picked] as an overlay photo layer (60% of page width).
+  Future<void> _insertOverlayPhoto(XFile picked) async {
     final permanentPath = await _persistPickedImageOffline(picked.path);
     final bytes = await File(permanentPath).readAsBytes();
     final decoded = img.decodeImage(bytes);
@@ -2275,7 +2182,7 @@ class _StudioScreenState extends State<StudioScreen>
     setState(() {
       _page.layers.add(layer);
       _selectedLayerId = layer.id;
-      _inspectorTab = 1;
+      _panelKind = _StudioPanel.advanced;
       _sheetExpanded = true;
       _sheetTall = false;
     });
@@ -2313,7 +2220,7 @@ class _StudioScreenState extends State<StudioScreen>
       _page.layers.add(layer);
       _selectedLayerId = layer.id;
       _textController.text = layer.text;
-      _inspectorTab = 0;
+      _panelKind = _StudioPanel.text;
       _sheetExpanded = true;
       _sheetTall = false;
     });
@@ -2494,7 +2401,7 @@ class _StudioScreenState extends State<StudioScreen>
     setState(() {
       _page.layers.add(layer);
       _selectedLayerId = layer.id;
-      _inspectorTab = 0;
+      _panelKind = _panelKindForLayer(layer);
       _sheetExpanded = true;
       _sheetTall = false;
     });
@@ -2578,28 +2485,13 @@ class _StudioScreenState extends State<StudioScreen>
     setState(() {
       _page.layers.removeWhere((x) => x.id == l.id);
       _selectedLayerId = null;
+      _panelKind = null;
       _sheetExpanded = false;
       _sheetTall = false;
     });
     _scheduleAutosave();
   }
 
-  void _moveLayerOrder(DesignLayer layer, int delta) {
-    if (layer.isCanvasBackground) return;
-    final idx = _page.layers.indexWhere((x) => x.id == layer.id);
-    if (idx == -1) return;
-    final minIdx =
-        _page.layers.isNotEmpty && _page.layers.first.isCanvasBackground
-            ? 1
-            : 0;
-    final target = (idx + delta).clamp(minIdx, _page.layers.length - 1);
-    if (target == idx) return;
-    _pushUndoSnapshot();
-    setState(() {
-      final item = _page.layers.removeAt(idx);
-      _page.layers.insert(target, item);
-    });
-  }
 
   Future<void> _applyWhiteRemoval(DesignLayer layer, double tolerance) async {
     if (layer.localImagePath == null) return;
@@ -2794,7 +2686,7 @@ class _StudioScreenState extends State<StudioScreen>
       _project = imported;
       _pageIndex = 0;
       _selectedLayerId = null;
-      _inspectorTab = 0;
+      _panelKind = null;
       _sheetExpanded = false;
       _sheetTall = false;
       _clearUndoHistory();
@@ -2804,125 +2696,6 @@ class _StudioScreenState extends State<StudioScreen>
     unawaited(_generateAndCacheProjectThumb(imported));
   }
 
-  Future<void> _applyLookToAllImages() async {
-    final targets = <DesignLayer>[
-      for (final pg in _project.pages)
-        for (final l in pg.layers)
-          if (l.type == LayerType.image &&
-              !(l.locked && l.isCanvasBackground) &&
-              l.localImagePath != null &&
-              l.localImagePath!.trim().isNotEmpty &&
-              File(l.localImagePath!).existsSync())
-            l,
-    ];
-    if (targets.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No editable image files found.')),
-        );
-      }
-      return;
-    }
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: _cardBg,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Apply to all images',
-            style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700)),
-        content: Text(
-          'Apply this look to ${targets.length} images?',
-          style: TextStyle(fontSize: 13.5, color: _subColor),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: _inkPrimary,
-              foregroundColor: _onInkPrimary,
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Apply',
-                style: TextStyle(fontWeight: FontWeight.w700)),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-
-    _pushUndoSnapshot();
-    final tol = _applyAllRemoveWhiteEnabled
-        ? _applyAllRemoveWhite.clamp(5.0, 95.0).toDouble()
-        : 0.0;
-    var appliedCount = 0;
-
-    await _runWithSavingHud(
-      savingTitle: 'Applying Look...',
-      savingSubtitle: '${targets.length} image(s)',
-      savedTitle: 'Look Applied',
-      savedSubtitle: '${targets.length} image(s) updated',
-      action: () async {
-        for (final l in targets) {
-          final fp = l.localImagePath;
-          if (fp == null || fp.trim().isEmpty || !File(fp).existsSync())
-            continue;
-          if (mounted) {
-            setState(() {
-              l.filters.guilloche = _applyAllGuilloche;
-              l.filters.guillochePattern = _applyAllGuillochePattern;
-              l.filters.removeWhite = tol;
-              if (_applyAllGuilloche) {
-                l.filters.blackAndWhite = false;
-                l.filters.grayscale = 0.0;
-                l.filters.brightness = 1.0;
-                l.filters.contrast = 1.0;
-                l.filters.saturate = 1.0;
-                l.filters.sepia = 0.0;
-              } else if (_applyAllBw) {
-                l.filters.blackAndWhite = true;
-                l.filters.grayscale = 1.0;
-                l.filters.brightness = 1.04;
-                l.filters.contrast = 1.22;
-                l.filters.saturate = 0.0;
-                l.filters.sepia = 0.0;
-                l.processedGuillocheBytes = null;
-              } else {
-                l.filters.blackAndWhite = false;
-                l.filters.grayscale = 0.0;
-                l.filters.brightness = 1.0;
-                l.filters.contrast = 1.0;
-                l.filters.saturate = 1.0;
-                l.filters.sepia = 0.0;
-                l.processedGuillocheBytes = null;
-              }
-              if (tol <= 0) {
-                l.processedWhiteRemovedBytes = null;
-              }
-            });
-          }
-          if (tol > 0) {
-            await _applyWhiteRemoval(l, tol);
-          } else if (_applyAllGuilloche) {
-            await _applyGuillocheBlend(l);
-          }
-          appliedCount++;
-        }
-        await _saveCurrentProject(showToast: false);
-      },
-    );
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(
-                'Applied look to $appliedCount image${appliedCount == 1 ? '' : 's'}.')),
-      );
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -3240,33 +3013,6 @@ class _StudioScreenState extends State<StudioScreen>
               ),
             ),
           ),
-          InkWell(
-            onTap: () => _selectInspectorTab(3),
-            borderRadius: BorderRadius.circular(11),
-            child: Container(
-              height: 34,
-              padding: const EdgeInsets.symmetric(horizontal: 9),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: _cardBg,
-                borderRadius: BorderRadius.circular(11),
-                border: Border.all(
-                  color: _isDark
-                      ? const Color(0xFF292524)
-                      : const Color(0xFFFDE68A),
-                ),
-              ),
-              child: Text(
-                'Layers',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: _textColor,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
           FilledButton.icon(
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFFF59E0B),
@@ -3369,9 +3115,11 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
-  /// Grade 1 "More" sheet (rail → More): everything that used to live
-  /// in the Studio Tools popup and the old quick strip, plus Import
-  /// .qalamix (moved here from the Projects view). Nothing is lost.
+  /// Phase 3 "More" sheet (rail → More), sectioned: Add · Advanced ·
+  /// Manage. The old flat list’s rows all survive: Save Offline,
+  /// Fonts Library, Docs, Canvas Photo (now Add Photo), Add Shape,
+  /// Edit history, Settings, Quick Guide. Styles moved out — it
+  /// lives one tap from the Text panel now (M10 rail-near surface).
   Future<void> _showMoreSheet() async {
     final choice = await showModalBottomSheet<String>(
       context: context,
@@ -3380,94 +3128,119 @@ class _StudioScreenState extends State<StudioScreen>
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 12),
-            Container(
-              width: 48,
-              height: 5,
-              decoration: BoxDecoration(
-                color: _mutedColor.withOpacity(0.35),
-                borderRadius: BorderRadius.circular(2),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 12),
+              Center(
+                child: Container(
+                  width: 48,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: _mutedColor.withOpacity(0.35),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'More',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 8),
-            ListTile(
-              leading: const Icon(Icons.save_outlined),
-              title: const Text('Save Offline'),
-              subtitle: const Text('Save this project on your phone'),
-              onTap: () => Navigator.pop(ctx, 'save'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.font_download_outlined),
-              title: const Text('Fonts Library'),
-              subtitle: const Text('Browse and install fonts'),
-              onTap: () => Navigator.pop(ctx, 'fonts'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.document_scanner_outlined),
-              title: const Text('Document Scanner'),
-              subtitle: const Text('Scan a page into the canvas'),
-              onTap: () => Navigator.pop(ctx, 'scanner'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_size_select_large),
-              title: const Text('Canvas Photo'),
-              subtitle: const Text('Set a photo as the canvas image'),
-              onTap: () => Navigator.pop(ctx, 'canvas'),
-            ),
-            ListTile(
-              leading: Icon(
-                  _showGuides
-                      ? Icons.grid_on_rounded
-                      : Icons.grid_off_rounded),
-              title: Text(
-                  _showGuides ? 'Hide Margin Guides' : 'Show Margin Guides'),
-              onTap: () => Navigator.pop(ctx, 'guides'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.file_open_outlined),
-              title: const Text('Import .qalamix'),
-              subtitle: const Text('Open a shared project file'),
-              onTap: () => Navigator.pop(ctx, 'import'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.category_outlined),
-              title: const Text('Add Shape'),
-              subtitle: const Text('Rectangle, circle, arrow and more'),
-              onTap: () => Navigator.pop(ctx, 'shape'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.style_outlined),
-              title: const Text('Styles'),
-              subtitle: const Text('One-tap looks for your text'),
-              onTap: () => Navigator.pop(ctx, 'styles'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.tune_rounded),
-              title: const Text('Selective edits'),
-              subtitle: const Text('Edit just one part of the photo'),
-              onTap: () => Navigator.pop(ctx, 'selective'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.history_rounded),
-              title: const Text('Edit history'),
-              subtitle: const Text('Versions — reopen any step'),
-              onTap: () => Navigator.pop(ctx, 'history'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.help_outline_rounded),
-              title: const Text('Quick Guide & Help'),
-              onTap: () => Navigator.pop(ctx, 'guide'),
-            ),
-            const SizedBox(height: 8),
-          ],
+              const SizedBox(height: 12),
+              const Center(
+                child: Text(
+                  'More',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+              ),
+              const SizedBox(height: 8),
+              _moreSectionTitle('Add'),
+              ListTile(
+                leading: const Icon(Icons.emoji_emotions_outlined),
+                title: const Text('Stickers'),
+                subtitle: const Text('Stickers, calligraphy, quotes'),
+                onTap: () => Navigator.pop(ctx, 'stickers'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_size_select_large),
+                title: const Text('Add Photo'),
+                subtitle: const Text('Canvas photo or overlay photo'),
+                onTap: () => Navigator.pop(ctx, 'photo'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.category_outlined),
+                title: const Text('Shapes'),
+                subtitle: const Text('Rectangle, circle, arrow and more'),
+                onTap: () => Navigator.pop(ctx, 'shape'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.grid_view_rounded),
+                title: const Text('Collage'),
+                subtitle: const Text('Combine photos into one canvas'),
+                onTap: () => Navigator.pop(ctx, 'collage'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.brush_outlined),
+                title: const Text('Draw'),
+                subtitle: const Text('Freehand strokes on the canvas'),
+                onTap: () => Navigator.pop(ctx, 'draw'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.aspect_ratio_rounded),
+                title: const Text('Size'),
+                subtitle: const Text('Canvas size presets and background'),
+                onTap: () => Navigator.pop(ctx, 'size'),
+              ),
+              _moreSectionTitle('Advanced'),
+              ListTile(
+                leading: const Icon(Icons.tune_rounded),
+                title: const Text('Selective edits'),
+                subtitle: const Text('Control points for brightness, contrast, saturation'),
+                onTap: () => Navigator.pop(ctx, 'selective'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.settings_ethernet_rounded),
+                title: const Text('Advanced tools'),
+                subtitle: const Text('Exact size, blend modes, photo extras'),
+                onTap: () => Navigator.pop(ctx, 'advanced'),
+              ),
+              _moreSectionTitle('Manage'),
+              ListTile(
+                leading: const Icon(Icons.save_outlined),
+                title: const Text('Save Offline'),
+                subtitle: const Text('Save this project on your phone'),
+                onTap: () => Navigator.pop(ctx, 'save'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.font_download_outlined),
+                title: const Text('Fonts Library'),
+                subtitle: const Text('Browse and install fonts'),
+                onTap: () => Navigator.pop(ctx, 'fonts'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.description_outlined),
+                title: const Text('Docs'),
+                subtitle: const Text('Fill, Sign & Seal, Pages, Scanner'),
+                onTap: () => Navigator.pop(ctx, 'docs'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.history_rounded),
+                title: const Text('Edit history'),
+                subtitle: const Text('Versions — reopen any step'),
+                onTap: () => Navigator.pop(ctx, 'history'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.settings_outlined),
+                title: const Text('Settings'),
+                subtitle: const Text('Theme, export defaults, margin guides'),
+                onTap: () => Navigator.pop(ctx, 'settings'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.help_outline_rounded),
+                title: const Text('Quick Guide & Help'),
+                onTap: () => Navigator.pop(ctx, 'guide'),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     );
@@ -3476,121 +3249,77 @@ class _StudioScreenState extends State<StudioScreen>
       unawaited(_saveCurrentProject());
     } else if (choice == 'fonts') {
       _openFontsLibrarySheet();
-    } else if (choice == 'scanner') {
-      _openDocumentScannerSheet();
-    } else if (choice == 'canvas') {
-      await _importCanvasImage();
-    } else if (choice == 'guides') {
-      setState(() => _showGuides = !_showGuides);
-    } else if (choice == 'import') {
-      await _importProjectFile();
+    } else if (choice == 'docs') {
+      // Phase 2 (H4): the ONE Docs entry — Fill / Sign & Seal / Pages /
+      // Scanner all live in the Docs hub. Save first, then leave the
+      // studio for the hub.
+      await _saveCurrentProject(showToast: false);
+      if (!mounted) return;
+      setState(() {
+        _inStudio = false;
+        _navIndex = 4;
+        _docsTool = null;
+      });
+    } else if (choice == 'photo') {
+      await _addPhoto();
+    } else if (choice == 'stickers') {
+      _openAddPanelSheet();
     } else if (choice == 'shape') {
       _openShapePickerSheet();
-    } else if (choice == 'styles') {
-      _openStylesPanel();
+    } else if (choice == 'collage') {
+      _openCollageScreen();
+    } else if (choice == 'draw') {
+      _openDrawPanel();
+    } else if (choice == 'size') {
+      _openSizeTab();
     } else if (choice == 'selective') {
-      _openSelectiveEdits();
+      _openSelectiveEditsSheet();
+    } else if (choice == 'advanced') {
+      _showPanel(_StudioPanel.advanced);
     } else if (choice == 'history') {
       _showEditStackSheet();
+    } else if (choice == 'settings') {
+      // Phase 2 (H7): Settings is one tap from the studio now.
+      _openSettingsScreen();
     } else if (choice == 'guide') {
       _showQuickTourSheet();
     }
   }
 
-  /// Runs an AI tool on the selected photo layer (or the topmost photo
-  /// layer when none is selected). Reports when there is no photo yet.
-  Future<void> _runAiToolOnActiveImage({
-    required bool removeBackground,
-  }) async {
-    DesignLayer? target;
-    final active = _activeLayer;
-    if (active != null && active.type == LayerType.image) {
-      target = active;
-    } else {
-      for (final layer in _page.layers.reversed) {
-        if (layer.type == LayerType.image) {
-          target = layer;
-          break;
-        }
-      }
-    }
-    if (target == null) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Add a photo to the canvas first')),
-      );
-      return;
-    }
-    if (removeBackground) {
-      await _applyBackgroundRemoval(target);
-    } else {
-      await _applyEnhance(target);
-    }
+  Widget _moreSectionTitle(String title) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+      child: Text(title,
+          style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: _subColor,
+              letterSpacing: 0.6)),
+    );
   }
 
-  /// Display name for a bundled font family ("Nastaliq" for
-  /// NotoNastaliqUrdu, "Plus Jakarta" for PlusJakartaSans, …).
-  String _prettyFontFamily(String family) {
-    switch (family) {
-      case 'NotoNastaliqUrdu':
-        return 'Nastaliq';
-      case 'NotoNaskhArabic':
-        return 'Naskh';
-      case 'Gulzar':
-        return 'Gulzar';
-      case 'IBMPlexSansArabicSemiBold':
-        return 'IBM Plex Arabic';
-      case 'PlusJakartaSans':
-        return 'Plus Jakarta';
-      case 'PlayfairDisplay':
-        return 'Playfair';
-      default:
-        return family;
-    }
-  }
-
-  /// Mockup context chips under the canvas ("Font: Nastaliq / Size 42 /
-  /// Colour ▾ / Shadow") — reflects the selected text layer. Only shown
-  /// when a text layer is selected; tapping a chip opens the Design tab
-  /// where that property is edited.
+  /// One "Edit text" chip (Phase 2, M6): the four context chips
+  /// (Font / Size / Colour / Shadow — all opened the Design tab) merge
+  /// into this single chip. It opens the text controls (Phase 3: the
+  /// Text rail sheet).
   Widget _buildContextChips() {
     final layer = _activeLayer;
     if (layer == null || layer.type != LayerType.text) {
       return const SizedBox.shrink();
     }
-    void openDesignTab() => _selectInspectorTab(0);
-    final hasShadow = layer.textShadowBlur > 0;
     return Container(
       width: double.infinity,
       color: _panelBg,
       padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            _contextChip(
-              'Font: ${_prettyFontFamily(layer.fontFamily)}',
-              highlighted: true,
-              onTap: openDesignTab,
-            ),
-            const SizedBox(width: 6),
-            _contextChip(
-              'Size ${layer.fontSize.round()}',
-              onTap: openDesignTab,
-            ),
-            const SizedBox(width: 6),
-            _contextChip(
-              'Colour ▾',
-              dotColor: layer.textColor,
-              onTap: openDesignTab,
-            ),
-            const SizedBox(width: 6),
-            _contextChip(
-              hasShadow ? 'Shadow ✓' : 'Shadow',
-              onTap: openDesignTab,
-            ),
-          ],
-        ),
+      child: Row(
+        children: [
+          _contextChip(
+            'Edit text',
+            highlighted: true,
+            dotColor: layer.textColor,
+            onTap: () => _showPanel(_StudioPanel.text),
+          ),
+        ],
       ),
     );
   }
@@ -3697,6 +3426,7 @@ class _StudioScreenState extends State<StudioScreen>
                     setState(() {
                       _pageIndex = i;
                       _selectedLayerId = null;
+                      _panelKind = null;
                       _sheetExpanded = false;
                       _sheetTall = false;
                     });
@@ -3740,29 +3470,18 @@ class _StudioScreenState extends State<StudioScreen>
                             fit: BoxFit.contain,
                           ),
                           showHint: true,
+                          // Phase 2 (M2): while the Looks sheet is open,
+                          // its Hold button drives the canvas compare.
+                          holding: _looksSheetOpen ? _compareHolding : null,
                         )
                       : canvasWidget,
                 ),
-                // Floating mini-toolbar (mockup): a fixed pill at the
-                // top-right of the canvas while a layer is selected.
-                // The mockup places it above the selected element; the
-                // canvas widget exposes no selection geometry, so a
-                // fixed corner pill is the closest stock-widget match.
-                if (layer != null)
-                  Positioned(
-                    top: 8,
-                    right: 8,
-                    child: FloatingMiniToolbar(
-                      isLocked: layer.locked,
-                      onAction: _handleContextAction,
-                    ),
-                  ),
               ],
             ),
           ),
         ),
         // Context toolbar (mockup): text → Font / Size / Colour / Bold,
-        // photo → Crop / Filter / BG remove / Erase.
+        // photo → Crop / Filter / BG remove.
         if (layer != null)
           ContextToolbar(
             selection: layer.type == LayerType.text
@@ -3771,6 +3490,14 @@ class _StudioScreenState extends State<StudioScreen>
             onAction: _handleContextAction,
           ),
         _buildContextChips(),
+        // Selected-layer action bar (M7): Duplicate / Lock / Delete
+        // live ONLY here — one fixed place, between the canvas and
+        // the rail. Not shown for a locked PDF page (nothing editable).
+        if (layer != null && !(layer.locked && layer.isCanvasBackground))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+            child: _buildSelectedLayerActionBar(layer),
+          ),
         AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
@@ -3792,6 +3519,9 @@ class _StudioScreenState extends State<StudioScreen>
                         if (!_sheetExpanded) {
                           _sheetExpanded = true;
                           _sheetTall = false;
+                          _panelKind ??=
+                              _panelKindForLayer(_activeLayer) ??
+                                  _StudioPanel.size;
                         } else {
                           _sheetTall = true;
                         }
@@ -3826,78 +3556,45 @@ class _StudioScreenState extends State<StudioScreen>
                             borderRadius: BorderRadius.circular(2),
                           ),
                         ),
+                        // Phase 3: ONE row, EXACTLY 5 items — Looks /
+                        // Text / BG Remove / Layers / More. Image,
+                        // Sticker, Draw and Size moved into More → Add;
+                        // Filter became Looks (the one preset strip +
+                        // the one Enhance).
                         Row(
                           children: [
+                            _railItem(
+                              glyph: '\u25D0',
+                              label: 'Looks',
+                              selected: false,
+                              // Phase 2 (M1/M2): the one preset strip +
+                              // the one Enhance live in the Looks sheet.
+                              onTap: () => unawaited(_openLooksSheet()),
+                            ),
                             _railItem(
                               glyph: '\uFF34',
                               label: 'Text',
-                              selected:
-                                  _inspectorTab == 0 && _sheetExpanded,
+                              selected: _panelKind == _StudioPanel.text &&
+                                  _sheetExpanded,
                               onTap: _onRailText,
                             ),
                             _railItem(
-                              glyph: '\uD83D\uDFBC',
-                              label: 'Image',
-                              selected: false,
-                              onTap: () =>
-                                  unawaited(_addOverlayImage()),
-                            ),
-                            _railItem(
-                              glyph: '\u273F',
-                              label: 'Sticker',
-                              selected: false,
-                              onTap: _openAddPanelSheet,
-                            ),
-                            _railItem(
-                              glyph: '\u270E',
-                              label: 'Draw',
-                              selected: false,
-                              // Draw strokes render to a transparent PNG
-                              // and are added as an image layer — the
-                              // .qalamix schema has no freehand/path layer
-                              // kind, so no schema change is needed.
-                              onTap: _openDrawPanel,
-                            ),
-                            _railItem(
-                              glyph: '\u25D0',
-                              label: 'Filter',
-                              selected:
-                                  _inspectorTab == 2 && _sheetExpanded,
-                              onTap: () => _selectInspectorTab(2),
-                            ),
-                          ],
-                        ),
-                        Row(
-                          children: [
-                            _railItem(
                               glyph: '\u25A6',
-                              label: 'BG',
+                              label: 'BG Remove',
                               selected: false,
+                              // Phase 2 (M3): the one BG entry — the
+                              // remover flow + finish strip.
                               onTap: _onRailBg,
                             ),
                             _railItem(
                               glyph: '\u2B12',
                               label: 'Layers',
-                              selected:
-                                  _inspectorTab == 3 && _sheetExpanded,
+                              selected: _panelKind == _StudioPanel.layers &&
+                                  _sheetExpanded,
                               badge: _page.layers.isEmpty
                                   ? null
                                   : '${_page.layers.length}',
-                              onTap: () => _selectInspectorTab(3),
-                            ),
-                            _railItem(
-                              glyph: '\u2922',
-                              label: 'Size',
-                              selected: false,
-                              // Canvas size presets live in the Design
-                              // tab (no layer selected); Size opens them.
-                              onTap: _openSizeTab,
-                            ),
-                            _railItem(
-                              glyph: '\u2726',
-                              label: 'AI Tools',
-                              selected: false,
-                              onTap: _openAiToolsSheet,
+                              onTap: () => _showPanel(_StudioPanel.layers),
                             ),
                             _railItem(
                               glyph: '\u2022\u2022\u2022',
@@ -3965,6 +3662,11 @@ class _StudioScreenState extends State<StudioScreen>
                               onPressed: () => setState(() {
                                 _sheetExpanded = !_sheetExpanded;
                                 _sheetUserCollapsed = !_sheetExpanded;
+                                if (_sheetExpanded && _panelKind == null) {
+                                  _panelKind =
+                                      _panelKindForLayer(_activeLayer) ??
+                                          _StudioPanel.size;
+                                }
                               }),
                             ),
                           ],
@@ -3977,7 +3679,7 @@ class _StudioScreenState extends State<StudioScreen>
                   Expanded(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.fromLTRB(14, 12, 14, 18),
-                      child: _buildInspectorBody(layer),
+                      child: _buildPanelContent(),
                     ),
                   ),
               ],
@@ -3988,21 +3690,30 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
-  // Grade 1: mockup tool rail — 10 labelled tools in 2 rows of 5
-  // (Text / Image / Sticker / Draw / Filter / BG / Layers / Size /
-  // AI Tools / More). Text, Filter and Layers map onto the inspector
-  // tabs (0 Design, 2 Effects, 3 Layers); the rest are actions.
-  void _selectInspectorTab(int idx) {
+  // Phase 3: the rail picks ONE panel content at a time (no tabs).
+  // Tapping the active panel’s rail item collapses it again.
+  void _showPanel(_StudioPanel kind) {
     setState(() {
-      if (_inspectorTab == idx && _sheetExpanded) {
+      if (_panelKind == kind && _sheetExpanded) {
         _sheetExpanded = false;
         _sheetUserCollapsed = true;
       } else {
-        _inspectorTab = idx;
+        _panelKind = kind;
         _sheetExpanded = true;
         _sheetUserCollapsed = false;
       }
     });
+  }
+
+  /// The panel content that fits a layer: Text for text layers,
+  /// Advanced for anything else. A locked canvas background (a PDF
+  /// page) gets no panel — it cannot be edited.
+  _StudioPanel? _panelKindForLayer(DesignLayer? layer) {
+    if (layer == null) return null;
+    if (layer.locked && layer.isCanvasBackground) return null;
+    return layer.type == LayerType.text
+        ? _StudioPanel.text
+        : _StudioPanel.advanced;
   }
 
   /// Rail "Text": edit the selected text layer, or add a new text layer
@@ -4010,35 +3721,31 @@ class _StudioScreenState extends State<StudioScreen>
   void _onRailText() {
     final active = _activeLayer;
     if (active != null && active.type == LayerType.text) {
-      _selectInspectorTab(0);
+      _showPanel(_StudioPanel.text);
     } else {
       _addTextLayer();
     }
   }
 
-  /// Rail "BG": run the BG remover on a photo layer; with no photo on
-  /// the canvas, open the Photo tab where the BG controls live.
+  /// Rail "BG": the ONE background-removal entry (Phase 2, M3) — runs
+  /// the remover + finish strip flow. With no photo on the canvas, pick
+  /// one first (M5 one picker), then run the same flow on it.
   void _onRailBg() {
     final hasPhoto =
         _page.layers.any((layer) => layer.type == LayerType.image);
     if (hasPhoto) {
-      unawaited(_runAiToolOnActiveImage(removeBackground: true));
+      unawaited(_openBgRemoverFlow());
     } else {
-      _selectInspectorTab(1);
+      unawaited(_addPhotoAndRemoveBg());
     }
   }
 
-  /// Rail "AI Tools": bottom sheet with the two AI tools. Enhance opens
-  /// the Enhance panel (previews + Amount + Save as Look + Copy edits);
-  /// Remove Background opens the processing/result flow with the
-  /// background-finish strip. The engine calls are unchanged.
-  void _openAiToolsSheet() {
-    unawaited(showAiToolsSheet(
-      context,
-      onRemoveBackground: _openBgRemoverFlow,
-      onEnhance: _openEnhancePanel,
-    ));
+  Future<void> _addPhotoAndRemoveBg() async {
+    await _addPhoto();
+    if (!mounted) return;
+    if (_targetImageLayer() != null) await _openBgRemoverFlow();
   }
+
 
   // ------------------------------------------------------------------
   // Mockup v3/v4 wiring helpers (coordinator-owned).
@@ -4125,6 +3832,10 @@ class _StudioScreenState extends State<StudioScreen>
             ));
           },
           onHelpTap: _showQuickTourSheet,
+          // Phase 2 integration: Margin Guides moved here from the More
+          // sheet (plan R11) — same `_showGuides` the canvas reads.
+          marginGuides: _showGuides,
+          onMarginGuidesChanged: (v) => setState(() => _showGuides = v),
         ),
       ),
     );
@@ -4222,18 +3933,28 @@ class _StudioScreenState extends State<StudioScreen>
 
   /// Chooser size row → canvas dimensions (px).
   (double, double) _chooserSizeDims(String size) {
+    // The chooser's aspect chips resolve onto the ONE size list (M9):
+    // 9:16 → Story, 1:1 → Square, 4:5 → Post, A4 → A4 Doc (992×1403,
+    // the app's standard A4 — the chooser's old 1654×2339 is gone).
+    final double target;
     switch (size) {
       case '9:16':
-        return (1080, 1920);
+        target = 9 / 16;
       case '1:1':
-        return (1080, 1080);
+        target = 1.0;
       case '4:5':
-        return (1080, 1350);
+        target = 4 / 5;
       case 'A4':
-        return (1654, 2339);
+        target = 992 / 1403;
       default:
-        return (1080, 1350);
+        target = 4 / 5;
     }
+    for (final preset in kCanvasSizePresets) {
+      if ((preset.$2 / preset.$3 - target).abs() < 0.01) {
+        return (preset.$2, preset.$3);
+      }
+    }
+    return (1080, 1350);
   }
 
   /// Creates a blank project of the given size and opens it in the
@@ -4263,7 +3984,7 @@ class _StudioScreenState extends State<StudioScreen>
       _project = fresh;
       _pageIndex = 0;
       _selectedLayerId = null;
-      _inspectorTab = 0;
+      _panelKind = null;
       _sheetExpanded = _sheetExpandedOnStudioEntry();
       _sheetTall = false;
       _sheetUserCollapsed = false;
@@ -4274,6 +3995,9 @@ class _StudioScreenState extends State<StudioScreen>
       _inStudio = true;
     });
     unawaited(_generateAndCacheProjectThumb(fresh));
+    // First project created from a blank canvas — show the 3 coach
+    // marks (first run only).
+    await _showCoachMarksIfNeeded();
   }
 
   /// Photo choice: pick a photo and open it as a new project (no AI
@@ -4325,7 +4049,7 @@ class _StudioScreenState extends State<StudioScreen>
       _project = fresh;
       _pageIndex = 0;
       _selectedLayerId = layerId;
-      _inspectorTab = 1;
+      _panelKind = _StudioPanel.advanced;
       _sheetExpanded = false;
       _sheetTall = false;
       _clearUndoHistory();
@@ -4335,6 +4059,9 @@ class _StudioScreenState extends State<StudioScreen>
       _inStudio = true;
     });
     unawaited(_generateAndCacheProjectThumb(fresh));
+    // First project created from a photo — show the 3 coach marks
+    // (first run only).
+    await _showCoachMarksIfNeeded();
   }
 
   /// Collage choice: pick cells, then build the project.
@@ -4400,7 +4127,7 @@ class _StudioScreenState extends State<StudioScreen>
       _project = fresh;
       _pageIndex = 0;
       _selectedLayerId = null;
-      _inspectorTab = 0;
+      _panelKind = null;
       _sheetExpanded = false;
       _sheetTall = false;
       _clearUndoHistory();
@@ -4410,6 +4137,9 @@ class _StudioScreenState extends State<StudioScreen>
       _inStudio = true;
     });
     unawaited(_generateAndCacheProjectThumb(fresh));
+    // First project created from a collage — show the 3 coach marks
+    // (first run only).
+    await _showCoachMarksIfNeeded();
   }
 
   /// Home empty state ("See a sample design"): a small sample project
@@ -4472,7 +4202,7 @@ class _StudioScreenState extends State<StudioScreen>
       _project = fresh;
       _pageIndex = 0;
       _selectedLayerId = null;
-      _inspectorTab = 0;
+      _panelKind = null;
       _sheetExpanded = false;
       _sheetTall = false;
       _clearUndoHistory();
@@ -4487,61 +4217,7 @@ class _StudioScreenState extends State<StudioScreen>
   /// Home "Object Eraser" tile: pick a photo, then paint the mask.
   /// The eraser model itself arrives on 3 Dec (MI-GAN, ~16 MB,
   /// downloads on first use) — the screen is honest about that.
-  Future<void> _openObjectEraser() async {
-    final picked = await _picker.pickImage(source: ImageSource.gallery);
-    if (picked == null) return;
-    final bytes = await File(picked.path).readAsBytes();
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      QalamixPageRoute(
-        page: ObjectEraserScreen(
-          imageBytes: bytes,
-          onMaskDone: (maskPoints, brushSize) {
-            Navigator.of(context).pop();
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Mask saved ✓ — the eraser model arrives on 3 Dec (about 16 MB, downloads on first use)',
-                ),
-              ),
-            );
-          },
-          onCancel: () => Navigator.of(context).pop(),
-        ),
-      ),
-    );
-  }
 
-  /// Context toolbar "Erase": same eraser screen for the active photo.
-  Future<void> _openObjectEraserForLayer(DesignLayer layer) async {
-    final path = _effectiveImagePath(layer);
-    if (path == null || !File(path).existsSync()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Add a photo to the canvas first')),
-      );
-      return;
-    }
-    final bytes = await File(path).readAsBytes();
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      QalamixPageRoute(
-        page: ObjectEraserScreen(
-          imageBytes: bytes,
-          onMaskDone: (maskPoints, brushSize) {
-            Navigator.of(context).pop();
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Mask saved ✓ — the eraser model arrives on 3 Dec (about 16 MB, downloads on first use)',
-                ),
-              ),
-            );
-          },
-          onCancel: () => Navigator.of(context).pop(),
-        ),
-      ),
-    );
-  }
 
   /// Home "Urdu Fonts" tile: pick a font, then open a new project
   /// with a sample text layer in that font.
@@ -4551,6 +4227,8 @@ class _StudioScreenState extends State<StudioScreen>
       onFontSelected: (family) {
         unawaited(_createFontSampleProject(family));
       },
+      // Phase 2 (M4): the one picker owns installing too.
+      onInstallTap: () => unawaited(_openFontsLibrarySheet()),
     );
   }
 
@@ -4598,7 +4276,7 @@ class _StudioScreenState extends State<StudioScreen>
       _project = fresh;
       _pageIndex = 0;
       _selectedLayerId = 'txt_font_1';
-      _inspectorTab = 0;
+      _panelKind = _StudioPanel.text;
       _sheetExpanded = true;
       _sheetTall = false;
       _sheetUserCollapsed = false;
@@ -4609,6 +4287,9 @@ class _StudioScreenState extends State<StudioScreen>
       _inStudio = true;
     });
     unawaited(_generateAndCacheProjectThumb(fresh));
+    // First project created from a font sample — show the 3 coach
+    // marks (first run only).
+    await _showCoachMarksIfNeeded();
   }
 
   /// Font picker for the selected text layer (Design tab).
@@ -4626,6 +4307,8 @@ class _StudioScreenState extends State<StudioScreen>
         });
         _scheduleAutosave();
       },
+      // Phase 2 (M4): the one picker owns installing too.
+      onInstallTap: () => unawaited(_openFontsLibrarySheet()),
     );
   }
 
@@ -4777,7 +4460,7 @@ class _StudioScreenState extends State<StudioScreen>
       _page.layers.add(layer);
       _selectedLayerId = layer.id;
       _textController.text = layer.text;
-      _inspectorTab = 0;
+      _panelKind = _StudioPanel.text;
       _sheetExpanded = true;
       _sheetTall = false;
     });
@@ -4835,9 +4518,19 @@ class _StudioScreenState extends State<StudioScreen>
         child: SizedBox(
           height: MediaQuery.of(ctx).size.height * 0.85,
           child: DrawPanel(
-            onStrokesDone: (strokes) async {
+            // Phase 2 integration: the panel edits the project's stored
+            // strokes (initialStrokes) and reports them back; the studio
+            // stores them on the project (persisted via `.qalamix.json`
+            // `paths`) and keeps the PNG image layer as the fallback.
+            initialStrokes: _project.drawStrokes,
+            onStrokesDone: (stored) async {
               Navigator.of(context).pop();
-              await _addStrokesAsImageLayer(strokes);
+              _pushUndoSnapshot(label: 'Draw');
+              setState(() {
+                _project.drawStrokes = stored.isEmpty ? null : stored;
+              });
+              _scheduleAutosave();
+              await _addStrokesAsImageLayer(stored.strokes);
             },
           ),
         ),
@@ -4878,7 +4571,7 @@ class _StudioScreenState extends State<StudioScreen>
     setState(() {
       _page.layers.add(layer);
       _selectedLayerId = layer.id;
-      _inspectorTab = 1;
+      _panelKind = _StudioPanel.advanced;
       _sheetExpanded = true;
       _sheetTall = false;
     });
@@ -4928,16 +4621,16 @@ class _StudioScreenState extends State<StudioScreen>
     return byteData?.buffer.asUint8List();
   }
 
-  /// Rail "Size": the canvas-size presets live in the Design tab with
-  /// no layer selected — Size opens them.
+  /// "Size" (now in More → Add): the canvas-size presets live
+  /// in the Size panel — Size opens it.
   void _openSizeTab() {
     _selectLayer(null);
-    _selectInspectorTab(0);
+    _showPanel(_StudioPanel.size);
   }
 
-  /// Context toolbar + floating mini-toolbar actions (mockup screen ⑲).
+  /// Context toolbar actions (mockup screen ⑲).
   /// Plain strings: text 'font'/'size'/'colour'/'bold'; photo 'crop'/
-  /// 'filter'/'bg_remove'/'erase'; pill 'duplicate'/'lock'/'delete'.
+  /// 'filter'/'bg_remove'; 'duplicate'/'lock'/'delete'.
   void _handleContextAction(String action) {
     final layer = _activeLayer;
     if (layer == null) return;
@@ -4948,10 +4641,10 @@ class _StudioScreenState extends State<StudioScreen>
         }
         break;
       case 'size':
-        _selectInspectorTab(0);
+        _showPanel(_StudioPanel.text);
         break;
       case 'colour':
-        _selectInspectorTab(0);
+        _showPanel(_StudioPanel.text);
         break;
       case 'bold':
         if (layer.type == LayerType.text) {
@@ -4968,15 +4661,13 @@ class _StudioScreenState extends State<StudioScreen>
         }
         break;
       case 'filter':
-        _selectInspectorTab(2);
+        // Phase 2 (M1/M2): the one Enhance lives in the Looks sheet.
+        unawaited(_openLooksSheet());
         break;
       case 'bg_remove':
-        unawaited(_runAiToolOnActiveImage(removeBackground: true));
-        break;
-      case 'erase':
-        if (layer.type == LayerType.image) {
-          unawaited(_openObjectEraserForLayer(layer));
-        }
+        // Phase 2 (M3): the context toolbar runs the SAME BG flow as
+        // the rail BG button (remover + finish strip).
+        unawaited(_openBgRemoverFlow());
         break;
       case 'duplicate':
         _duplicateSelectedLayer();
@@ -5053,61 +4744,6 @@ class _StudioScreenState extends State<StudioScreen>
     return text.runes.any((r) => r >= 0x0600 && r <= 0x06FF);
   }
 
-  /// More sheet "Selective edits": points + 4 sliders + quick masks
-  /// (mockup screen ⑰). Values apply to the whole photo for now —
-  /// masked application needs pixel work (3 Dec); Sky / Background
-  /// quick masks are UI-only until then.
-  Future<void> _openSelectiveEdits() async {
-    final layer = _targetImageLayer();
-    if (layer == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Add a photo to the canvas first')),
-      );
-      return;
-    }
-    final path = _effectiveImagePath(layer);
-    final bytes =
-        path == null ? null : await File(path).readAsBytes();
-    if (!mounted) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: _panelBg,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: SizedBox(
-          height: MediaQuery.of(ctx).size.height * 0.85,
-          child: SelectiveEditsPanel(
-            imageBytes: bytes,
-            initialPoints: _selectiveMaskPoints,
-            onMaskChanged: (points) {
-              _selectiveMaskPoints = points;
-            },
-            onValuesChanged: (values) {
-              setState(() {
-                layer.filters = values.toFilterSettings();
-              });
-              _scheduleAutosave();
-            },
-            onQuickMaskSelected: (kind) {
-              if (kind == SelectiveMaskKind.sky ||
-                  kind == SelectiveMaskKind.background) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'Sky / Background masks arrive with the 3 Dec build — values apply to the whole photo for now',
-                    ),
-                  ),
-                );
-              }
-            },
-          ),
-        ),
-      ),
-    );
-  }
 
   /// More sheet "Edit history": Versions (mockup screen ㉗). The stack
   /// is session-only (the `.qalamix.json` schema has no history field).
@@ -5173,10 +4809,33 @@ class _StudioScreenState extends State<StudioScreen>
     return null;
   }
 
-  /// AI Tools "Enhance": previews + Amount + Save as Look + Copy edits
-  /// (mockup screen ㉓). Mode/amount are hints — the engine is a fixed
-  /// one-tap Enhance today, so Apply runs the real [_applyEnhance].
-  Future<void> _openEnhancePanel() async {
+  /// Matches the layer's current filters to one of the Looks sheet's 8
+  /// preset names (look-defining fields only, small tolerance). Returns
+  /// 'Original' when nothing matches — e.g. after a free Adjust.
+  String _matchLookName(DesignLayer layer) {
+    bool close(double a, double b) => (a - b).abs() < 0.02;
+    for (final look in LookPreset.looks) {
+      final s = look.settings;
+      final f = layer.filters;
+      if (close(f.brightness, s.brightness) &&
+          close(f.contrast, s.contrast) &&
+          close(f.saturate, s.saturate) &&
+          close(f.sepia, s.sepia) &&
+          close(f.grayscale, s.grayscale) &&
+          f.blackAndWhite == s.blackAndWhite) {
+        return look.name;
+      }
+    }
+    return 'Original';
+  }
+
+  /// Looks sheet (Phase 2, M1/M2): THE one preset strip + the one
+  /// Enhance + Adjust. Replaces the old EnhancePanel sheet (wiring #1's
+  /// onApplyLook lived there) and every Tab 2 opener — Tab 2's inline
+  /// presets, EffectsPanel, AdjustPanel and Enhance button all open
+  /// this now. Saved Looks (W2's real loader) live in the sheet's
+  /// "Saved" section instead of the deleted panel.
+  Future<void> _openLooksSheet() async {
     final layer = _targetImageLayer();
     if (layer == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -5187,51 +4846,86 @@ class _StudioScreenState extends State<StudioScreen>
     final path = _effectiveImagePath(layer);
     final bytes = path == null ? null : await File(path).readAsBytes();
     if (!mounted) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: _panelBg,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: EnhancePanel(
-          imageBytes: bytes,
-          onApplyEnhance: (mode, amount) async {
-            Navigator.of(context).pop();
-            await _applyEnhance(layer);
-          },
-          onSaveLook: (name) async {
-            final safe =
-                name.trim().replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-            if (safe.isEmpty) return;
-            await QalamixFlagStore.write(
-              'qalamix_look_$safe.json',
-              jsonEncode(layer.filters.toJson()),
-            );
-            if (!mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Look saved: $name')),
-            );
-          },
-          onCopyEdits: () {
-            _copiedFilters = layer.filters.copy();
-            Navigator.of(context).pop();
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Edits copied — paste them from Projects'),
-              ),
-            );
-          },
-        ),
-      ),
+    _currentLookName = _matchLookName(layer);
+    _adjustValues = AdjustPanel.fromFilterSettings(layer.filters);
+    _looksSheetOpen = true;
+    await showLooksSheet(
+      context,
+      photo: bytes == null ? null : MemoryImage(bytes),
+      initialLookName: _currentLookName,
+      initialEnhanceMode: _enhanceChoice.$1,
+      initialEnhanceAmount: _enhanceChoice.$2,
+      initialAdjustValues: _adjustValues,
+      onLookSelected: (look) {
+        _pushUndoSnapshot();
+        setState(() {
+          _currentLookName = look.name;
+          // The Looks sheet does not own removeWhite (white-BG cleanup)
+          // or the extra sliders — keep whatever the layer already has.
+          final keepWhite = layer.filters.removeWhite;
+          layer.filters = look.settings.copy()..removeWhite = keepWhite;
+        });
+        _scheduleAutosave();
+      },
+      onEnhanceChanged: (mode, amount) {
+        // Live preview choice only — the engine runs on Apply.
+        setState(() => _enhanceChoice = (mode, amount));
+      },
+      // Shows the Apply button; runs the real baked Enhance.
+      onApplyEnhance: (mode, amount) async {
+        await _applyEnhance(layer);
+      },
+      onAdjustChanged: (values) {
+        setState(() {
+          _adjustValues = values;
+          layer.filters = AdjustPanel.toFilterSettings(values);
+        });
+        _scheduleAutosave();
+      },
+      onReset: () {
+        _pushUndoSnapshot(label: 'Reset adjustments');
+        setState(() {
+          _currentLookName = 'Original';
+          _adjustValues = AdjustPanel.defaultValues;
+          final keepWhite = layer.filters.removeWhite;
+          layer.filters = FilterSettings()..removeWhite = keepWhite;
+        });
+        _scheduleAutosave();
+      },
+      // The sheet's Hold button drives the canvas overlay (same flag
+      // the canvas CompareOverlay reads via its `holding` override).
+      onCompareHoldChanged: (holding) =>
+          setState(() => _compareHolding = holding),
+      // Save-as-Look (plan R5): writes the file; the sheet reloads its
+      // Saved list afterwards.
+      onSaveLook: (name) async {
+        final safe =
+            name.trim().replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+        if (safe.isEmpty) return;
+        await QalamixFlagStore.write(
+          'qalamix_look_$safe.json',
+          jsonEncode(layer.filters.toJson()),
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Look saved: $name')),
+        );
+      },
     );
+    if (mounted) {
+      setState(() {
+        _looksSheetOpen = false;
+        _compareHolding = false;
+      });
+    }
   }
 
-  /// AI Tools "Remove Background": processing/result flow (mockup
+  /// "Remove Background": processing/result flow (mockup
   /// screen ㉕) with the background-finish strip. Runs the ML Kit
   /// remover first (HUD), then pushes the flow in its Result/Error
   /// state — the flow itself never runs the removal.
+  // Phase 2 (M3): THE one BG entry — rail BG, context toolbar and the
+  // Home "Shop photo" job all run this flow.
   Future<void> _openBgRemoverFlow() async {
     final layer = _targetImageLayer();
     if (layer == null) {
@@ -5568,51 +5262,28 @@ class _StudioScreenState extends State<StudioScreen>
   }
 
   /// Batch resize label → dimensions, or null to keep the size.
+  /// Resolves onto the ONE size list (M9) by aspect, so the batch
+  /// resize can never drift from the canvas presets.
   (double, double)? _batchResizeDims(String resize) {
+    final double target;
     switch (resize) {
       case '9:16 Story':
-        return (1080, 1920);
+        target = 9 / 16;
       case '1:1 Post':
-        return (1080, 1080);
+        target = 1.0;
       case '4:5':
-        return (1080, 1350);
+        target = 4 / 5;
       default:
         return null;
     }
+    for (final preset in kCanvasSizePresets) {
+      if ((preset.$2 / preset.$3 - target).abs() < 0.01) {
+        return (preset.$2, preset.$3);
+      }
+    }
+    return null;
   }
 
-  /// Projects "Paste edits": applies the copied filters to every image
-  /// layer of each selected project.
-  Future<void> _pasteCopiedFiltersToSelected() async {
-    final filters = _copiedFilters;
-    if (filters == null || _selectedProjectIds.isEmpty) return;
-    final ids = _selectedProjectIds.toList();
-    var count = 0;
-    for (final id in ids) {
-      final proj = _projectById(id);
-      if (proj == null) continue;
-      for (final page in proj.pages) {
-        for (final layer in page.layers) {
-          if (layer.type == LayerType.image) {
-            layer.filters = filters.copy();
-          }
-        }
-      }
-      proj.updatedAt = DateTime.now().millisecondsSinceEpoch;
-      await LocalProjectStore.instance.saveProject(proj);
-      count++;
-    }
-    final list = await LocalProjectStore.instance.loadAllProjects();
-    if (!mounted) return;
-    setState(() {
-      _projects = list;
-      _projectSelectMode = false;
-      _selectedProjectIds.clear();
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Edits pasted to $count projects')),
-    );
-  }
 
   /// Templates tab: card tap opens the detail screen (mockup screen ⑦)
   /// with the sticky "Use this template" button. PRO templates show
@@ -5769,37 +5440,14 @@ class _StudioScreenState extends State<StudioScreen>
         layer.localImagePath;
   }
 
-  /// Matches the current filters against the inspector's preset list
-  /// (the same comparison the old ChoiceChips used) so the Effects
-  /// panel can show which preset is active.
-  String _matchEffectPresetName(
-    DesignLayer targetImg,
-    List<(String, FilterSettings)> presets,
-  ) {
-    for (final entry in presets) {
-      final preset = entry.$2;
-      final match = preset.guilloche
-          ? targetImg.filters.guilloche
-          : (!targetImg.filters.guilloche &&
-              (targetImg.filters.brightness - preset.brightness).abs() <
-                  0.02 &&
-              (targetImg.filters.contrast - preset.contrast).abs() < 0.02 &&
-              (targetImg.filters.sepia - preset.sepia).abs() < 0.02 &&
-              (targetImg.filters.portraitBlur - preset.portraitBlur).abs() <
-                  2.0 &&
-              (targetImg.filters.softGlow - preset.softGlow).abs() < 2.0 &&
-              (targetImg.filters.rosyTint - preset.rosyTint).abs() < 2.0 &&
-              targetImg.filters.blackAndWhite == preset.blackAndWhite);
-      if (match) return entry.$1;
-    }
-    return 'Original';
-  }
-
-  Widget _buildInspectorBody(DesignLayer? layer) {
+  /// Phase 3: the single-purpose bottom panel. The rail picks the
+  /// content; there are no tabs any more. null = panel closed.
+  Widget _buildPanelContent() {
+    final layer = _activeLayer;
     if (layer != null &&
         layer.locked &&
         layer.isCanvasBackground &&
-        _inspectorTab != 3) {
+        _panelKind != _StudioPanel.layers) {
       return Padding(
         padding: const EdgeInsets.all(14),
         child: Text(
@@ -5808,765 +5456,1348 @@ class _StudioScreenState extends State<StudioScreen>
         ),
       );
     }
-
-    // TAB 3: LAYERS
-    if (_inspectorTab == 3) {
-      if (_page.layers.isEmpty) {
-        return Padding(
-          padding: const EdgeInsets.all(14),
-          child: Text(
-              'No layers yet. Use Add Text, Overlay, or Canvas Pic above.',
-              style: TextStyle(color: _subColor)),
-        );
-      }
-      final reversed = _page.layers.reversed.toList();
-      return ReorderableListView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        buildDefaultDragHandles: false,
-        itemCount: reversed.length,
-        onReorder: (oldIndex, newIndex) {
-          if (oldIndex < 0 || oldIndex >= reversed.length) return;
-          final dragged = reversed[oldIndex];
-          if (dragged.isCanvasBackground) return;
-          if (newIndex > oldIndex) newIndex -= 1;
-          final total = _page.layers.length;
-          final fromArr = total - 1 - oldIndex;
-          var toArr = total - 1 - newIndex;
-          final minArr =
-              _page.layers.isNotEmpty && _page.layers.first.isCanvasBackground
-                  ? 1
-                  : 0;
-          toArr = toArr.clamp(minArr, total - 1);
-          if (fromArr == toArr) return;
-          _pushUndoSnapshot();
-          setState(() {
-            final item = _page.layers.removeAt(fromArr);
-            _page.layers.insert(toArr, item);
-          });
-          _scheduleAutosave();
-        },
-        itemBuilder: (context, index) {
-          final l = reversed[index];
-          final isSel = l.id == _selectedLayerId;
-          final typeIcon = l.isCanvasBackground
-              ? Icons.wallpaper_rounded
-              : (l.type == LayerType.text
-                  ? Icons.title_rounded
-                  : (l.type == LayerType.image
-                      ? Icons.image_outlined
-                      : Icons.crop_square_rounded));
-          return Container(
-            key: ValueKey('layer_row_${l.id}'),
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.fromLTRB(10, 8, 8, 6),
-            decoration: BoxDecoration(
-              color: isSel ? _amberTintBg : _cardBg,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                  color: isSel ? _brandNib : _borderColor,
-                  width: isSel ? 1.5 : 1),
+    switch (_panelKind) {
+      case _StudioPanel.text:
+        if (layer == null || layer.type != LayerType.text) {
+          return Padding(
+            padding: const EdgeInsets.all(14),
+            child: Text(
+              'Select a text layer to edit it, or add text from the rail.',
+              style: TextStyle(color: _subColor, fontSize: 13),
             ),
-            child: Column(
-              children: [
-                InkWell(
-                  onTap: () => _selectLayer(l.id),
-                  child: Row(
-                    children: [
-                      if (!l.isCanvasBackground)
-                        ReorderableDragStartListener(
-                          index: index,
-                          child: Padding(
-                            padding: const EdgeInsets.only(
-                                right: 6, top: 4, bottom: 4),
-                            child: Icon(Icons.drag_indicator_rounded,
-                                size: 20, color: _mutedColor),
-                          ),
-                        ),
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: isSel ? _amberTintBg : _chipBg,
-                          borderRadius: BorderRadius.circular(8),
-                          border: isSel
-                              ? Border.all(color: _amberTintBorder)
-                              : null,
-                        ),
-                        child: Icon(typeIcon,
-                            size: 16, color: isSel ? _accentText : _subColor),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              l.isCanvasBackground
-                                  ? '${l.name} (Fixed Canvas BG)'
-                                  : l.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: 13, fontWeight: FontWeight.w600),
-                            ),
-                            Text(
-                              '${(l.opacity * 100).round()}% · ${l.blendMode.name} · ${l.width.round()}×${l.height.round()}${l.backgroundRemovedPath != null ? ' · BG Removed' : ''}${l.enhancedPath != null ? ' · Enhanced' : ''}',
-                              style: TextStyle(fontSize: 12, color: _subColor),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 4),
-                // Wrap (not Row): nine 40px targets no longer fit one line on
-                // narrow phones, so extra icons flow to a second line instead
-                // of overflowing. All actions stay visible; nothing is hidden
-                // behind an overflow menu.
-                Wrap(
-                  alignment: WrapAlignment.start,
-                  spacing: 2,
+          );
+        }
+        return _buildTextContent(layer);
+      case _StudioPanel.layers:
+        return _buildLayersContent();
+      case _StudioPanel.advanced:
+        return _buildAdvancedContent(layer);
+      case _StudioPanel.size:
+        return _buildSizeContent();
+      case null:
+        return const SizedBox.shrink();
+    }
+  }
+
+  /// The photo Tab 2 used to target: the selected image layer, else
+  /// the canvas-background photo. Used by the Advanced panel’s Photo
+  /// extras and the Selective Edits sheet.
+  DesignLayer? _resolvePhotoTarget(DesignLayer? layer) {
+    if (layer != null && layer.type == LayerType.image) return layer;
+    for (final l in _page.layers) {
+      if (l.type == LayerType.image && l.isCanvasBackground) return l;
+    }
+    return null;
+  }
+
+  /// Phase 3: the Advanced panel — Photo extras (White BG + the four
+  /// portrait sliders, the working parts of old Tab 2) + the overlay
+  /// / transform controls (old Tab 1) + the Selective Edits entry.
+  Widget _buildAdvancedContent(DesignLayer? layer) {
+    final targetImg = _resolvePhotoTarget(layer);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (targetImg != null &&
+            !(targetImg.locked && targetImg.isCanvasBackground)) ...[
+          _buildPhotoExtrasContent(targetImg),
+          const SizedBox(height: 14),
+        ],
+        _buildOverlayContent(layer),
+        const SizedBox(height: 14),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Icons.tune_rounded, color: _accentText),
+          title: const Text('Selective edits',
+              style: TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: const Text('Control points for brightness, contrast, saturation'),
+          trailing: Icon(Icons.chevron_right_rounded, color: _subColor),
+          onTap: () => unawaited(_openSelectiveEditsSheet()),
+        ),
+      ],
+    );
+  }
+
+  /// Phase 3 (Advanced): Selective edits. The panel’s sliders
+  /// genuinely apply to the photo — whole-photo, the same grade its
+  /// preview shows — via SelectiveValues.toFilterSettings(); the
+  /// control points are stored for the 3 Dec masked engine. The
+  /// Subject chip only records the mask kind: applying edits inside
+  /// a subject mask needs the same 3 Dec engine work (see
+  /// selective_edits.dart).
+  Future<void> _openSelectiveEditsSheet() async {
+    final targetImg = _resolvePhotoTarget(_activeLayer);
+    if (targetImg == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Add a photo to the canvas first')),
+      );
+      return;
+    }
+    final path = _effectiveImagePath(targetImg);
+    if (path == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Photo file not found on this device')),
+      );
+      return;
+    }
+    final bytes = await File(path).readAsBytes();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _panelBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+          child: SelectiveEditsPanel(
+            imageBytes: bytes,
+            initialPoints: _selectivePoints,
+            initialValues: _selectiveValues,
+            initialMask: _selectiveMask,
+            onMaskChanged: (points) => _selectivePoints = points,
+            onValuesChanged: (values) {
+              _selectiveValues = values;
+              // Whole-photo apply (matches the panel’s preview):
+              // keep the layer’s other filter fields intact.
+              final grade = values.toFilterSettings();
+              setState(() {
+                targetImg.filters = targetImg.filters.copy()
+                  ..brightness = grade.brightness
+                  ..contrast = grade.contrast
+                  ..saturate = grade.saturate;
+              });
+              _scheduleAutosave();
+            },
+            onQuickMaskSelected: (kind) => _selectiveMask = kind,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Phase 3: the layers list (old Tab 3) — drag-reorder +
+  /// hide/show. Duplicate / Lock / Delete live ONLY in the
+  /// selected-layer action bar (M7).
+  Widget _buildLayersContent() {
+    if (_page.layers.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.all(14),
+        child: Text(
+            'No layers yet. Add text, a photo, or a shape from the rail below.',
+            style: TextStyle(color: _subColor)),
+      );
+    }
+    final reversed = _page.layers.reversed.toList();
+    return ReorderableListView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      buildDefaultDragHandles: false,
+      itemCount: reversed.length,
+      onReorder: (oldIndex, newIndex) {
+        if (oldIndex < 0 || oldIndex >= reversed.length) return;
+        final dragged = reversed[oldIndex];
+        if (dragged.isCanvasBackground) return;
+        if (newIndex > oldIndex) newIndex -= 1;
+        final total = _page.layers.length;
+        final fromArr = total - 1 - oldIndex;
+        var toArr = total - 1 - newIndex;
+        final minArr =
+            _page.layers.isNotEmpty && _page.layers.first.isCanvasBackground
+                ? 1
+                : 0;
+        toArr = toArr.clamp(minArr, total - 1);
+        if (fromArr == toArr) return;
+        _pushUndoSnapshot();
+        setState(() {
+          final item = _page.layers.removeAt(fromArr);
+          _page.layers.insert(toArr, item);
+        });
+        _scheduleAutosave();
+      },
+      itemBuilder: (context, index) {
+        final l = reversed[index];
+        final isSel = l.id == _selectedLayerId;
+        final typeIcon = l.isCanvasBackground
+            ? Icons.wallpaper_rounded
+            : (l.type == LayerType.text
+                ? Icons.title_rounded
+                : (l.type == LayerType.image
+                    ? Icons.image_outlined
+                    : Icons.crop_square_rounded));
+        return Container(
+          key: ValueKey('layer_row_${l.id}'),
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.fromLTRB(10, 8, 8, 6),
+          decoration: BoxDecoration(
+            color: isSel ? _amberTintBg : _cardBg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+                color: isSel ? _brandNib : _borderColor,
+                width: isSel ? 1.5 : 1),
+          ),
+          child: Column(
+            children: [
+              InkWell(
+                onTap: () => _selectLayer(l.id),
+                child: Row(
                   children: [
-                    if (!l.isCanvasBackground) ...[
-                      _compactLayerIcon(Icons.arrow_upward_rounded,
-                          'Bring Forward', () => _moveLayerOrder(l, 1)),
-                      _compactLayerIcon(Icons.arrow_downward_rounded,
-                          'Send Backward', () => _moveLayerOrder(l, -1)),
-                      _compactLayerIcon(Icons.vertical_align_top_rounded,
-                          'Bring to Front', () => _moveLayerOrder(l, 999)),
-                      _compactLayerIcon(Icons.vertical_align_bottom_rounded,
-                          'Send to Back', () => _moveLayerOrder(l, -999)),
-                    ],
-                    if (!(l.locked && l.isCanvasBackground))
-                      _compactLayerIcon(Icons.edit_outlined, 'Rename Layer',
-                          () => _renameLayerDialog(l)),
-                    if (l.type == LayerType.image &&
-                        !(l.locked && l.isCanvasBackground))
-                      _compactLayerIcon(
-                        Icons.swap_horiz_rounded,
-                        'Replace Image',
-                        () => _replaceLayerImageKeepingConfig(l),
-                        color: _accentText,
-                      ),
-                    _compactLayerIcon(
-                      l.visible
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined,
-                      l.visible ? 'Hide' : 'Show',
-                      () {
-                        setState(() => l.visible = !l.visible);
-                        _scheduleAutosave();
-                      },
-                    ),
                     if (!l.isCanvasBackground)
-                      _compactLayerIcon(
-                        l.locked ? Icons.lock_outline : Icons.lock_open_rounded,
-                        l.locked ? 'Unlock' : 'Lock',
-                        () {
-                          setState(() => l.locked = !l.locked);
-                          _scheduleAutosave();
-                        },
+                      ReorderableDragStartListener(
+                        index: index,
+                        child: Padding(
+                          padding: const EdgeInsets.only(
+                              right: 6, top: 4, bottom: 4),
+                          child: Icon(Icons.drag_indicator_rounded,
+                              size: 20, color: _mutedColor),
+                        ),
                       ),
-                    _compactLayerIcon(
-                      Icons.delete_outline_rounded,
-                      'Delete',
-                      () async {
-                        if (!await _confirmDeleteLayer(l)) return;
-                        _pushUndoSnapshot();
-                        setState(() {
-                          _page.layers.removeWhere((x) => x.id == l.id);
-                          if (_selectedLayerId == l.id) _selectedLayerId = null;
-                        });
-                        _scheduleAutosave();
-                      },
-                      color: Colors.redAccent,
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: isSel ? _amberTintBg : _chipBg,
+                        borderRadius: BorderRadius.circular(8),
+                        border: isSel
+                            ? Border.all(color: _amberTintBorder)
+                            : null,
+                      ),
+                      child: Icon(typeIcon,
+                          size: 16, color: isSel ? _accentText : _subColor),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            l.isCanvasBackground
+                                ? '${l.name} (Fixed Canvas BG)'
+                                : l.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                          Text(
+                            '${(l.opacity * 100).round()}% · ${l.blendMode.name} · ${l.width.round()}×${l.height.round()}${l.backgroundRemovedPath != null ? ' · BG Removed' : ''}${l.enhancedPath != null ? ' · Enhanced' : ''}',
+                            style: TextStyle(fontSize: 12, color: _subColor),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
-              ],
-            ),
-          );
-        },
-      );
-    }
-
-    // TAB 2: STUDIO EFFECTS & WHITE BACKGROUND CLEAN
-    if (_inspectorTab == 2) {
-      DesignLayer? bgPhoto;
-      for (final l in _page.layers) {
-        if (l.type == LayerType.image && l.isCanvasBackground) {
-          bgPhoto = l;
-          break;
-        }
-      }
-      final targetImg =
-          (layer != null && layer.type == LayerType.image) ? layer : bgPhoto;
-      if (targetImg == null) {
-        return Padding(
-          padding: const EdgeInsets.all(14),
-          child: Text(
-            'Import a Canvas Pic or select an Overlay Image to apply Studio Effects or Remove White BG.',
-            style: TextStyle(color: _subColor, fontSize: 13),
-          ),
-        );
-      }
-      if (targetImg.locked && targetImg.isCanvasBackground) {
-        return Padding(
-          padding: const EdgeInsets.all(14),
-          child: Text(
-            'PDF page is locked. Add text, a shape, or a stamp on top.',
-            style: TextStyle(color: _subColor, fontSize: 13),
-          ),
-        );
-      }
-      final editableImageCount = [
-        for (final pg in _project.pages)
-          for (final l in pg.layers)
-            if (l.type == LayerType.image &&
-                !(l.locked && l.isCanvasBackground))
-              l,
-      ].length;
-      final isWhiteRemoved = targetImg.filters.removeWhite > 0;
-      final isBgRemoved = targetImg.backgroundRemovedPath != null;
-      final isEnhanced = targetImg.enhancedPath != null;
-      final effectPresets = <(String, FilterSettings)>[
-        (
-          'Original',
-          FilterSettings(removeWhite: targetImg.filters.removeWhite)
-        ),
-        (
-          'Black & White',
-          FilterSettings(
-            brightness: 1.04,
-            contrast: 1.22,
-            saturate: 0.0,
-            blackAndWhite: true,
-            grayscale: 1.0,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-        (
-          'Warm Gold',
-          FilterSettings(
-            brightness: 1.04,
-            contrast: 1.08,
-            saturate: 1.18,
-            sepia: 0.22,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-        (
-          'Vivid Pop',
-          FilterSettings(
-            brightness: 1.04,
-            contrast: 1.16,
-            saturate: 1.35,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-        (
-          'Vintage',
-          FilterSettings(
-            brightness: 0.98,
-            contrast: 1.08,
-            saturate: 0.84,
-            sepia: 0.38,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-        (
-          'Matte Soft',
-          FilterSettings(
-            brightness: 1.08,
-            contrast: 0.90,
-            saturate: 0.84,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-        (
-          'Warm Silk',
-          FilterSettings(
-            brightness: 1.06,
-            contrast: 1.14,
-            saturate: 1.38,
-            sepia: 0.12,
-            softGlow: 36,
-            rosyTint: 50,
-            skinSmooth: 18,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-        (
-          'Rosy Haze',
-          FilterSettings(
-            brightness: 1.08,
-            contrast: 1.02,
-            saturate: 1.14,
-            sepia: 0.06,
-            softGlow: 30,
-            rosyTint: 66,
-            skinSmooth: 64,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-        (
-          'Soft Glow',
-          FilterSettings(
-            brightness: 1.09,
-            contrast: 1.11,
-            saturate: 1.24,
-            sepia: 0.06,
-            softGlow: 68,
-            rosyTint: 40,
-            skinSmooth: 56,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-        (
-          'Portrait Blur',
-          FilterSettings(
-            brightness: 1.04,
-            contrast: 1.12,
-            saturate: 1.14,
-            sepia: 0.04,
-            softGlow: 18,
-            rosyTint: 12,
-            skinSmooth: 14,
-            portraitBlur: 78,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-        (
-          'Golden Hour Silk',
-          FilterSettings(
-            brightness: 1.07,
-            contrast: 1.11,
-            saturate: 1.26,
-            sepia: 0.24,
-            softGlow: 42,
-            portraitBlur: 26,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-        (
-          'Soft Peach Cream',
-          FilterSettings(
-            brightness: 1.10,
-            contrast: 0.98,
-            saturate: 1.12,
-            sepia: 0.14,
-            softGlow: 38,
-            rosyTint: 34,
-            skinSmooth: 48,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-        (
-          'Editorial Teal & Amber',
-          FilterSettings(
-            brightness: 1.01,
-            contrast: 1.20,
-            saturate: 1.18,
-            sepia: 0.14,
-            portraitBlur: 24,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-        (
-          'Velvet Studio Noir',
-          FilterSettings(
-            brightness: 1.05,
-            contrast: 1.32,
-            saturate: 0.0,
-            blackAndWhite: true,
-            grayscale: 1.0,
-            portraitBlur: 36,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-        (
-          'Crisp Clarity',
-          FilterSettings(
-            brightness: 1.03,
-            contrast: 1.28,
-            saturate: 1.08,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-        (
-          'Guilloche Blend',
-          FilterSettings(
-            brightness: 1.0,
-            contrast: 1.0,
-            saturate: 1.0,
-            guilloche: true,
-            guillocheContrast: 13.0,
-            guillocheBend: 3.0,
-            guillocheOpacity: 88.0,
-            guillochePattern: targetImg.filters.guillochePattern,
-            removeWhite: targetImg.filters.removeWhite,
-          ),
-        ),
-      ];
-      final isGuilloche = targetImg.filters.guilloche;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.auto_fix_high_rounded, size: 15, color: _accentText),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  targetImg.isCanvasBackground
-                      ? 'Canvas Photo: ${targetImg.name}'
-                      : 'Image: ${targetImg.name}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 12.5,
+              ),
+              const SizedBox(height: 4),
+              // Wrap (not Row): nine 40px targets no longer fit one line on
+              // narrow phones, so extra icons flow to a second line instead
+              // of overflowing. All actions stay visible; nothing is hidden
+              // behind an overflow menu.
+              Wrap(
+                alignment: WrapAlignment.start,
+                spacing: 2,
+                children: [
+                  if (!(l.locked && l.isCanvasBackground))
+                    _compactLayerIcon(Icons.edit_outlined, 'Rename Layer',
+                        () => _renameLayerDialog(l)),
+                  if (l.type == LayerType.image &&
+                      !(l.locked && l.isCanvasBackground))
+                    _compactLayerIcon(
+                      Icons.swap_horiz_rounded,
+                      'Replace Image',
+                      () => _replaceLayerImageKeepingConfig(l),
                       color: _accentText,
-                      fontWeight: FontWeight.w700),
-                ),
-              ),
-              TextButton(
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                ),
-                onPressed: () async {
-                  await _runWithSavingHud(
-                    savingTitle: 'Resetting Effects...',
-                    savedTitle: 'Reset Saved',
-                    action: () async {
-                      setState(() {
-                        targetImg.filters = FilterSettings();
-                        targetImg.processedWhiteRemovedBytes = null;
-                        targetImg.processedGuillocheBytes = null;
-                        targetImg.backgroundRemovedPath = null;
-                        targetImg.enhancedPath = null;
-                      });
-                      await _saveCurrentProject(showToast: false);
+                    ),
+                  _compactLayerIcon(
+                    l.visible
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    l.visible ? 'Hide' : 'Show',
+                    () {
+                      setState(() => l.visible = !l.visible);
+                      _scheduleAutosave();
                     },
-                  );
-                },
-                child: const Text('Reset', style: TextStyle(fontSize: 12)),
+                  ),
+                  // Phase 2 (M7): Lock / Delete live ONLY in the
+                  // selected-layer action bar — not in the rows.
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: isWhiteRemoved ? _inkPrimary : _chipBg,
-                    foregroundColor:
-                        isWhiteRemoved ? _onInkPrimary : _textColor,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                  onPressed: () => _applyWhiteRemoval(
-                      targetImg, isWhiteRemoved ? 0.0 : 35.0),
-                  icon: const Icon(Icons.cleaning_services_outlined, size: 15),
-                  label: Text(
-                    isWhiteRemoved ? 'White BG Off ✓' : 'Remove White BG',
-                    style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: isGuilloche ? _inkPrimary : _chipBg,
-                    foregroundColor: isGuilloche ? _onInkPrimary : _textColor,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                  onPressed: () async {
-                    _pushUndoSnapshot();
-                    setState(() {
-                      targetImg.filters.guilloche = !isGuilloche;
-                      if (targetImg.filters.guilloche) {
-                        targetImg.filters.brightness = 1.0;
-                        targetImg.filters.contrast = 1.0;
-                        targetImg.filters.saturate = 1.0;
-                        targetImg.filters.sepia = 0.0;
-                        targetImg.filters.blackAndWhite = false;
-                      } else {
-                        targetImg.processedGuillocheBytes = null;
-                      }
-                    });
-                    await _applyGuillocheBlend(targetImg);
-                  },
-                  icon: const Icon(Icons.fingerprint_rounded, size: 16),
-                  label: Text(
-                    isGuilloche ? 'Guilloche ON ✓' : 'Guilloche Blend',
-                    style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: isBgRemoved ? _inkPrimary : _chipBg,
-                    foregroundColor: isBgRemoved ? _onInkPrimary : _textColor,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                  onPressed: () async {
-                    if (isBgRemoved) {
-                      // Toggle off: restore the (possibly enhanced) source.
-                      _pushUndoSnapshot();
-                      setState(() => targetImg.backgroundRemovedPath = null);
-                      await _saveCurrentProject(showToast: false);
-                      return;
-                    }
-                    if (targetImg.isCanvasBackground) {
-                      final confirmed = await showDialog<bool>(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          backgroundColor: _cardBg,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16)),
-                          title: const Text('Remove canvas background?',
-                              style: TextStyle(
-                                  fontSize: 16.5, fontWeight: FontWeight.w700)),
-                          content: const Text(
-                            'This is the canvas photo — removing its background will punch a hole through the page and show what is behind it. Continue?',
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(ctx, false),
-                              child: const Text('Cancel'),
-                            ),
-                            FilledButton(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: _inkPrimary,
-                                foregroundColor: _onInkPrimary,
-                              ),
-                              onPressed: () => Navigator.pop(ctx, true),
-                              child: const Text('Remove BG'),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (confirmed != true || !mounted) return;
-                    }
-                    await _applyBackgroundRemoval(targetImg);
-                  },
-                  icon: const Icon(Icons.person_remove_outlined, size: 16),
-                  label: Text(
-                    isBgRemoved ? 'BG Removed ✓' : 'Remove BG (Person)',
-                    style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: isEnhanced ? _inkPrimary : _chipBg,
-                    foregroundColor: isEnhanced ? _onInkPrimary : _textColor,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                  onPressed: () async {
-                    if (isEnhanced) {
-                      // Toggle off: the background-removed PNG was derived
-                      // from the enhanced pixels, so re-segment the
-                      // original instead of keeping a stale cut-out.
-                      final hadBgRemoval =
-                          targetImg.backgroundRemovedPath != null;
-                      _pushUndoSnapshot();
-                      setState(() => targetImg.enhancedPath = null);
-                      await _saveCurrentProject(showToast: false);
-                      if (hadBgRemoval) {
-                        await _applyBackgroundRemoval(
-                          targetImg,
-                          takeUndoSnapshot: false,
-                        );
-                      }
-                      return;
-                    }
-                    await _applyEnhance(targetImg);
-                  },
-                  icon: const Icon(Icons.auto_awesome_outlined, size: 16),
-                  label: Text(
-                    isEnhanced ? 'Enhanced ✓' : 'Enhance',
-                    style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (isWhiteRemoved) ...[
-            const SizedBox(height: 6),
-            _sliderRow(
-              'White Tol.',
-              targetImg.filters.removeWhite,
-              5,
-              95,
-              (v) => setState(() => targetImg.filters.removeWhite = v),
-              onChangeEnd: (v) => _applyWhiteRemoval(targetImg, v),
-            ),
-          ],
-          if (isGuilloche) ...[
-            const SizedBox(height: 8),
-            Text('Security Texture',
+        );
+      },
+    );
+  }
+
+  /// Phase 3: the text home sheet (old Tab 0 text branch) — font
+  /// picker (M4), size, colour, alignment, Roman→Urdu live
+  /// conversion, highlight/stroke, plus the Styles row (M10).
+  Widget _buildTextContent(DesignLayer layer) {
+    final fontItems = _availableTextFontOptions();
+    final strokePalette = <Color>[
+      const Color(0xFF000000),
+      const Color(0xFFFFFFFF),
+      _brandNib,
+      const Color(0xFFE11D48),
+      const Color(0xFF2563EB),
+      const Color(0xFF047857),
+    ];
+    final shadowPalette = <Color>[
+      const Color(0x80000000),
+      const Color(0xCC000000),
+      const Color(0x99FFFFFF),
+      const Color(0x99F59E0B),
+      const Color(0x991D4ED8),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Phase 3 (M10): Styles live one tap from the text tools —
+        // not buried in More.
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Styles',
                 style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                     color: _subColor)),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                ('banknote', 'Banknote'),
-                ('rosette', 'Rosette'),
-                ('mesh', 'Mesh'),
-              ].map((pat) {
-                final sel = targetImg.filters.guillochePattern == pat.$1;
-                return Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: _choicePill(
-                      label: pat.$2,
-                      selected: sel,
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: () => unawaited(_openStylesPanel()),
+              icon: Icon(Icons.style_outlined,
+                  size: 15, color: _accentText),
+              label: Text('Apply a style',
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: _accentText)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        // Mockup Roman→Urdu live conversion (3-way toggle: Roman /
+        // Urdu / English). In Roman mode the panel reports converted
+        // Urdu text; the layer switches to Nastaliq (line-height 2.3,
+        // Nastaliq-safe) when Urdu is produced. The plain field below
+        // stays as the direct editor and mirrors the converted text.
+        RomanUrduTextPanel(
+          key: ValueKey('ru_${layer.id}'),
+          initialText: layer.text,
+          initialScript: layer.isRtl
+              ? RomanUrduScript.urdu
+              : RomanUrduScript.english,
+          onTextChanged: (text, script) {
+            setState(() {
+              layer.text = text;
+              layer.isRtl = script == 'urdu';
+              if (script == 'urdu' &&
+                  layer.fontFamily != 'NotoNastaliqUrdu') {
+                layer.fontFamily = 'NotoNastaliqUrdu';
+                layer.lineHeight = 2.3;
+              }
+              _textController.text = text;
+            });
+            _scheduleAutosave();
+          },
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _textController,
+          textDirection: layer.isRtl ? TextDirection.rtl : TextDirection.ltr,
+          minLines: 1,
+          maxLines: null,
+          enableInteractiveSelection: true,
+          style: const TextStyle(fontSize: 16, height: 1.45),
+          decoration: InputDecoration(
+            labelText: 'Edit Text (Urdu / English)',
+            suffixIcon: IconButton(
+              tooltip: 'Copy text',
+              icon: const Icon(Icons.copy_rounded, size: 19),
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: layer.text));
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Text copied',
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    duration: Duration(seconds: 2),
+                  ),
+                );
+              },
+            ),
+          ),
+          onChanged: (val) {
+            setState(() => layer.text = val);
+            _scheduleAutosave();
+          },
+        ),
+        const SizedBox(height: 10),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Font Family (${fontItems.length})',
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: _subColor)),
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: () => _openFontPickerForLayer(layer),
+              icon: Icon(Icons.font_download_outlined,
+                  size: 15, color: _accentText),
+              label: Text('Font Picker',
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: _accentText)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            ...fontItems.map((f) {
+            return _choicePill(
+              label: f.$2,
+              fontFamily: f.$1,
+              selected: layer.fontFamily == f.$1,
+              onTap: () {
+                setState(() {
+                  layer.fontFamily = f.$1;
+                  layer.isRtl = f.$3;
+                  layer.lineHeight = f.$4;
+                  if (f.$1 == 'IBMPlexSansArabicSemiBold')
+                    layer.fontWeight = 600;
+                });
+                _scheduleAutosave();
+              },
+            );
+          }),
+          _choicePill(
+            label: '+ Install .TTF',
+            selected: false,
+            // Phase 2 (M4): install lives in the ONE picker now.
+            onTap: () => unawaited(_openFontPickerForLayer(layer)),
+          ),
+        ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            _choicePill(
+              label: 'Regular',
+              selected: layer.fontWeight < 550,
+              onTap: () {
+                setState(() => layer.fontWeight = 400);
+                _scheduleAutosave();
+              },
+            ),
+            const SizedBox(width: 8),
+            _choicePill(
+              label: 'SemiBold',
+              selected: layer.fontWeight >= 550 && layer.fontWeight < 680,
+              onTap: () {
+                setState(() => layer.fontWeight = 600);
+                _scheduleAutosave();
+              },
+            ),
+            const SizedBox(width: 8),
+            _choicePill(
+              label: 'Bold',
+              selected: layer.fontWeight >= 680,
+              onTap: () {
+                setState(() => layer.fontWeight = 700);
+                _scheduleAutosave();
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        _sliderRow(
+          'Text Scale',
+          layer.fontSize,
+          12,
+          200,
+          (v) => setState(() => layer.fontSize = v),
+          onChangeEnd: (_) => _scheduleAutosave(),
+        ),
+        _sliderRow(
+          'Letter Space',
+          layer.letterSpacing,
+          -2,
+          24,
+          (v) => setState(() => layer.letterSpacing = v),
+          onChangeEnd: (_) => _scheduleAutosave(),
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: _borderColor)),
+                onPressed: () {
+                  setState(() => layer.fontSize =
+                      (layer.fontSize - 6).clamp(12.0, 200.0));
+                  _scheduleAutosave();
+                },
+                child: const Text('A− Smaller'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: _borderColor)),
+                onPressed: () {
+                  setState(() => layer.fontSize =
+                      (layer.fontSize + 6).clamp(12.0, 200.0));
+                  _scheduleAutosave();
+                },
+                child: const Text('A+ Larger'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text('Text Alignment',
+            style: TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: _textAlignBtn(
+                Icons.format_align_left_rounded,
+                'Left',
+                (layer.textAlign ??
+                        (layer.isRtl ? TextAlign.right : TextAlign.left)) ==
+                    TextAlign.left,
+                () {
+                  setState(() => layer.textAlign = TextAlign.left);
+                  _scheduleAutosave();
+                },
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _textAlignBtn(
+                Icons.format_align_center_rounded,
+                'Center',
+                layer.textAlign == TextAlign.center,
+                () {
+                  setState(() => layer.textAlign = TextAlign.center);
+                  _scheduleAutosave();
+                },
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _textAlignBtn(
+                Icons.format_align_right_rounded,
+                'Right',
+                (layer.textAlign ??
+                        (layer.isRtl ? TextAlign.right : TextAlign.left)) ==
+                    TextAlign.right,
+                () {
+                  setState(() => layer.textAlign = TextAlign.right);
+                  _scheduleAutosave();
+                },
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _textAlignBtn(
+                Icons.format_align_justify_rounded,
+                'Justify',
+                layer.textAlign == TextAlign.justify,
+                () {
+                  setState(() => layer.textAlign = TextAlign.justify);
+                  _scheduleAutosave();
+                },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Text('Script Direction:',
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: _subColor)),
+            const SizedBox(width: 8),
+            _choicePill(
+              label: 'RTL (Urdu/Arabic)',
+              selected: layer.isRtl,
+              onTap: () {
+                setState(() {
+                  layer.isRtl = true;
+                  layer.textAlign ??= TextAlign.right;
+                });
+                _scheduleAutosave();
+              },
+            ),
+            const SizedBox(width: 6),
+            _choicePill(
+              label: 'LTR (English)',
+              selected: !layer.isRtl,
+              onTap: () {
+                setState(() {
+                  layer.isRtl = false;
+                  layer.textAlign ??= TextAlign.left;
+                });
+                _scheduleAutosave();
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Text('Text Color',
+            style: TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 10,
+          children: [
+            const Color(0xFFFFFFFF),
+            _amber,
+            const Color(0xFF0F172A),
+            const Color(0xFF10B981),
+            const Color(0xFFE11D48),
+            const Color(0xFF2563EB),
+          ].map((c) {
+            final sel = layer.textColor.value == c.value;
+            return GestureDetector(
+              onTap: () {
+                setState(() => layer.textColor = c);
+                _scheduleAutosave();
+              },
+              child: Container(
+                width: 30,
+                height: 30,
+                margin: const EdgeInsets.all(5),
+                decoration: BoxDecoration(
+                  color: c,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: sel ? _amber : _borderColor,
+                    width: sel ? 3 : 1.2,
+                  ),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 10),
+        Text('Text Highlight Box',
+            style: TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 10,
+          children: [
+            Colors.transparent,
+            const Color(0xCC000000),
+            const Color(0xE6FFFFFF),
+            _amber,
+            const Color(0xFF047857),
+            const Color(0xFFB91C1C),
+          ].map((c) {
+            final sel = layer.textBgColor.value == c.value;
+            return GestureDetector(
+              onTap: () {
+                setState(() => layer.textBgColor = c);
+                _scheduleAutosave();
+              },
+              child: Container(
+                width: 30,
+                height: 30,
+                margin: const EdgeInsets.all(5),
+                decoration: BoxDecoration(
+                  color: c == Colors.transparent ? _chipBg : c,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                      color: sel ? _amber : _borderColor,
+                      width: sel ? 3 : 1.2),
+                ),
+                child: c == Colors.transparent
+                    ? Icon(Icons.block_rounded, size: 15, color: _subColor)
+                    : null,
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: _inputBg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: _borderColor),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text('Text Stroke (Outline)',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: _subColor)),
+                  const Spacer(),
+                  if (layer.textStrokeWidth > 0.05)
+                    _choicePill(
+                      label: 'Off',
+                      selected: false,
                       onTap: () {
-                        _pushUndoSnapshot();
-                        setState(
-                            () => targetImg.filters.guillochePattern = pat.$1);
-                        _applyGuillocheBlend(targetImg);
+                        setState(() => layer.textStrokeWidth = 0.0);
+                        _scheduleAutosave();
                       },
                     ),
+                ],
+              ),
+              _sliderRow(
+                'Stroke Width',
+                layer.textStrokeWidth,
+                0,
+                16,
+                (v) => setState(() => layer.textStrokeWidth = v),
+                onChangeEnd: (_) => _scheduleAutosave(),
+              ),
+              Wrap(
+                spacing: 10,
+                children: strokePalette.map((c) {
+                  final sel = layer.textStrokeColor.value == c.value;
+                  return GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        layer.textStrokeColor = c;
+                        if (layer.textStrokeWidth <= 0.05) {
+                          layer.textStrokeWidth = 3.0;
+                        }
+                      });
+                      _scheduleAutosave();
+                    },
+                    child: Container(
+                      width: 26,
+                      height: 26,
+                      margin: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: c,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                            color: sel ? _brandNib : _borderColor,
+                            width: sel ? 2.6 : 1.2),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: _inputBg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: _borderColor),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text('Soft Text Shadow',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: _subColor)),
+                  const Spacer(),
+                  if (layer.textShadowBlur > 0.05 ||
+                      layer.textShadowOffsetX.abs() > 0.1 ||
+                      layer.textShadowOffsetY.abs() > 0.1)
+                    _choicePill(
+                      label: 'Off',
+                      selected: false,
+                      onTap: () {
+                        setState(() {
+                          layer.textShadowBlur = 0.0;
+                          layer.textShadowOffsetX = 0.0;
+                          layer.textShadowOffsetY = 0.0;
+                        });
+                        _scheduleAutosave();
+                      },
+                    ),
+                ],
+              ),
+              _sliderRow(
+                'Shadow Blur',
+                layer.textShadowBlur,
+                0,
+                24,
+                (v) => setState(() => layer.textShadowBlur = v),
+                onChangeEnd: (_) => _scheduleAutosave(),
+              ),
+              _sliderRow(
+                'Offset X',
+                layer.textShadowOffsetX,
+                -20,
+                20,
+                (v) => setState(() => layer.textShadowOffsetX = v),
+                onChangeEnd: (_) => _scheduleAutosave(),
+              ),
+              _sliderRow(
+                'Offset Y',
+                layer.textShadowOffsetY,
+                -20,
+                20,
+                (v) => setState(() => layer.textShadowOffsetY = v),
+                onChangeEnd: (_) => _scheduleAutosave(),
+              ),
+              Wrap(
+                spacing: 10,
+                children: shadowPalette.map((c) {
+                  final sel = layer.textShadowColor.value == c.value;
+                  return GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        layer.textShadowColor = c;
+                        if (layer.textShadowBlur <= 0.05 &&
+                            layer.textShadowOffsetX.abs() < 0.1 &&
+                            layer.textShadowOffsetY.abs() < 0.1) {
+                          layer.textShadowBlur = 8.0;
+                          layer.textShadowOffsetY = 3.0;
+                        }
+                      });
+                      _scheduleAutosave();
+                    },
+                    child: Container(
+                      width: 26,
+                      height: 26,
+                      margin: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: c.withOpacity(1.0),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                            color: sel ? _brandNib : _borderColor,
+                            width: sel ? 2.6 : 1.2),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Phase 3: canvas size + background (the old Design tab’s
+  /// no-layer branch). The Import button lives in More → Add Photo
+  /// now; the size list is the ONE list (M9, kCanvasSizePresets).
+  Widget _buildSizeContent() {
+    final bgColors = [
+      const Color(0xFF191C22),
+      const Color(0xFF000000),
+      const Color(0xFFFFFFFF),
+      const Color(0xFFFAF9F6),
+      Colors.transparent,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Canvas Size Presets',
+            style: TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            // Phase 2 (M9): the ONE size list — shared with the Create
+            // chooser and the Size sheet.
+            ...kCanvasSizePresets,
+          ].map((pItem) {
+            final sel = (_page.width - pItem.$2).abs() < 2 &&
+                (_page.height - pItem.$3).abs() < 2;
+            return _choicePill(
+              label: pItem.$1,
+              selected: sel,
+              onTap: () {
+                _pushUndoSnapshot();
+                setState(() {
+                  _page.width = pItem.$2;
+                  _page.height = pItem.$3;
+                  for (final l in _page.layers) {
+                    _clampLayerInPage(l);
+                  }
+                });
+                _scheduleAutosave();
+              },
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: _ExactNumberBox(
+                key: ValueKey('pgw_${_page.id}'),
+                value: _page.width,
+                min: 200,
+                max: 4096,
+                labelText: 'Canvas W',
+                onChanged: (v) {
+                  setState(() => _page.width = v);
+                  _scheduleAutosave();
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _ExactNumberBox(
+                key: ValueKey('pgh_${_page.id}'),
+                value: _page.height,
+                min: 200,
+                max: 4096,
+                labelText: 'Canvas H',
+                onChanged: (v) {
+                  setState(() => _page.height = v);
+                  _scheduleAutosave();
+                },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Text('Canvas Background',
+            style: TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          children: bgColors.map((c) {
+            final sel = _page.backgroundColor.value == c.value;
+            return GestureDetector(
+              onTap: () {
+                setState(() => _page.backgroundColor = c);
+                _scheduleAutosave();
+              },
+              child: Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: c == Colors.transparent ? _chipBg : c,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: sel ? _amber : _borderColor,
+                    width: sel ? 2.5 : 1.2,
                   ),
+                ),
+                child: c == Colors.transparent
+                    ? Icon(Icons.grid_on_rounded, size: 17, color: _subColor)
+                    : (sel
+                        ? Icon(
+                            Icons.check_rounded,
+                            size: 18,
+                            color: c.computeLuminance() > 0.5
+                                ? Colors.black
+                                : Colors.white,
+                          )
+                        : null),
+              ),
+            );
+          }).toList(),
+        ),
+      ],
+    );
+  }
+
+  /// Photo extras (old Tab 2, working parts only): Remove White BG
+  /// + tolerance and the four portrait sliders. The inline presets,
+  /// EffectsPanel, AdjustPanel and Enhance button are gone — the
+  /// Looks sheet (M1/M2) is the one preset strip + the one Enhance.
+  Widget _buildPhotoExtrasContent(DesignLayer targetImg) {
+    final isWhiteRemoved = targetImg.filters.removeWhite > 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.auto_fix_high_rounded, size: 15, color: _accentText),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                targetImg.isCanvasBackground
+                    ? 'Canvas Photo: ${targetImg.name}'
+                    : 'Image: ${targetImg.name}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 12.5,
+                    color: _accentText,
+                    fontWeight: FontWeight.w700),
+              ),
+            ),
+            TextButton(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              onPressed: () async {
+                await _runWithSavingHud(
+                  savingTitle: 'Resetting Effects...',
+                  savedTitle: 'Reset Saved',
+                  action: () async {
+                    setState(() {
+                      targetImg.filters = FilterSettings();
+                      targetImg.processedWhiteRemovedBytes = null;
+                      targetImg.processedGuillocheBytes = null;
+                      targetImg.backgroundRemovedPath = null;
+                      targetImg.enhancedPath = null;
+                    });
+                    await _saveCurrentProject(showToast: false);
+                  },
+                );
+              },
+              child: const Text('Reset', style: TextStyle(fontSize: 12)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: isWhiteRemoved ? _inkPrimary : _chipBg,
+                  foregroundColor:
+                      isWhiteRemoved ? _onInkPrimary : _textColor,
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: () => _applyWhiteRemoval(
+                    targetImg, isWhiteRemoved ? 0.0 : 35.0),
+                icon: const Icon(Icons.cleaning_services_outlined, size: 15),
+                label: Text(
+                  isWhiteRemoved ? 'White BG Off ✓' : 'Remove White BG',
+                  style: const TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (isWhiteRemoved) ...[
+          const SizedBox(height: 6),
+          _sliderRow(
+            'White Tol.',
+            targetImg.filters.removeWhite,
+            5,
+            95,
+            (v) => setState(() => targetImg.filters.removeWhite = v),
+            onChangeEnd: (v) => _applyWhiteRemoval(targetImg, v),
+          ),
+        ],
+        const SizedBox(height: 10),
+        _sliderRow(
+          'Portrait Blur V3',
+          targetImg.filters.portraitBlur,
+          0,
+          100,
+          (v) => setState(() => targetImg.filters.portraitBlur = v),
+          onChangeEnd: (_) => _scheduleAutosave(),
+        ),
+        _sliderRow(
+          'Soft Glow',
+          targetImg.filters.softGlow,
+          0,
+          100,
+          (v) => setState(() => targetImg.filters.softGlow = v),
+          onChangeEnd: (_) => _scheduleAutosave(),
+        ),
+        _sliderRow(
+          'Pink Haze',
+          targetImg.filters.rosyTint,
+          0,
+          100,
+          (v) => setState(() => targetImg.filters.rosyTint = v),
+          onChangeEnd: (_) => _scheduleAutosave(),
+        ),
+        _sliderRow(
+          'Skin Smooth',
+          targetImg.filters.skinSmooth,
+          0,
+          100,
+          (v) => setState(() => targetImg.filters.skinSmooth = v),
+          onChangeEnd: (_) => _scheduleAutosave(),
+        ),
+      ],
+    );
+  }
+
+  /// Phase 3: the transform home (old Tab 1). Opacity, Rotation,
+  /// Align and the image/shape controls stay visible; the advanced
+  /// bits (H5: exact size, 12 blend modes, Nudge) sit behind an
+  /// "Advanced" disclosure in the same panel.
+  Widget _buildOverlayContent(DesignLayer? layer) {
+    if (layer == null) {
+      return Padding(
+        padding: const EdgeInsets.all(14),
+        child: Text(
+          'Tap any layer on the canvas to adjust exact Size, Opacity, Blend Mode, Rotation, or Nudge.',
+          style: TextStyle(color: _subColor, fontSize: 13),
+        ),
+      );
+    }
+    final blends = [
+      BlendMode.srcOver,
+      BlendMode.multiply,
+      BlendMode.screen,
+      BlendMode.overlay,
+      BlendMode.softLight,
+      BlendMode.hardLight,
+      BlendMode.darken,
+      BlendMode.lighten,
+      BlendMode.colorDodge,
+      BlendMode.colorBurn,
+      BlendMode.difference,
+      BlendMode.exclusion,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (layer.type == LayerType.image &&
+            layer.localImagePath != null) ...[
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: _borderColor),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: () => _rotateSelectedImage90(layer),
+                  icon: const Icon(Icons.rotate_90_degrees_cw_rounded,
+                      size: 17),
+                  label: const Text('Rotate 90°',
+                      style: TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w700)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _inkPrimary,
+                    foregroundColor: _onInkPrimary,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: () => _cropSelectedImage(layer),
+                  icon: Icon(Icons.crop_rounded,
+                      size: 17, color: _brandNibOnInk),
+                  label: const Text('Crop Image',
+                      style: TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w700)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _buildFlipRow(layer),
+          const SizedBox(height: 10),
+        ],
+        if (layer.type == LayerType.image) _buildImageControls(layer),
+        if (layer.type == LayerType.shape) _buildShapeControls(layer),
+        _sliderRow(
+          'Opacity',
+          layer.opacity,
+          0.0,
+          1.0,
+          (v) => setState(() => layer.opacity = v),
+          onChangeEnd: (_) => _scheduleAutosave(),
+        ),
+        _sliderRow(
+          'Rotation',
+          layer.rotation,
+          -180.0,
+          180.0,
+          (v) => setState(() => layer.rotation = v),
+          onChangeEnd: (_) => _scheduleAutosave(),
+        ),
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: _inputBg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: _borderColor),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Align Layer on Canvas',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: _subColor)),
+                  GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        layer.x = (_page.width - layer.width) / 2;
+                        layer.y = (_page.height - layer.height) / 2;
+                        _clampLayerInPage(layer);
+                      });
+                      _scheduleAutosave();
+                    },
+                    child: Text('Center Both',
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: _accentText)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: _canvasAlignBtn(
+                        Icons.align_horizontal_left_rounded, 'Left', () {
+                      setState(() {
+                        layer.x = 0;
+                        _clampLayerInPage(layer);
+                      });
+                      _scheduleAutosave();
+                    }),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _canvasAlignBtn(
+                        Icons.align_horizontal_center_rounded, 'Center', () {
+                      setState(() {
+                        layer.x = (_page.width - layer.width) / 2;
+                        _clampLayerInPage(layer);
+                      });
+                      _scheduleAutosave();
+                    }),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _canvasAlignBtn(
+                        Icons.align_horizontal_right_rounded, 'Right', () {
+                      setState(() {
+                        layer.x = _page.width - layer.width;
+                        _clampLayerInPage(layer);
+                      });
+                      _scheduleAutosave();
+                    }),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: _canvasAlignBtn(
+                        Icons.align_vertical_top_rounded, 'Top', () {
+                      setState(() {
+                        layer.y = 0;
+                        _clampLayerInPage(layer);
+                      });
+                      _scheduleAutosave();
+                    }),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _canvasAlignBtn(
+                        Icons.align_vertical_center_rounded, 'Middle', () {
+                      setState(() {
+                        layer.y = (_page.height - layer.height) / 2;
+                        _clampLayerInPage(layer);
+                      });
+                      _scheduleAutosave();
+                    }),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _canvasAlignBtn(
+                        Icons.align_vertical_bottom_rounded, 'Bottom', () {
+                      setState(() {
+                        layer.y = _page.height - layer.height;
+                        _clampLayerInPage(layer);
+                      });
+                      _scheduleAutosave();
+                    }),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        ExpansionTile(
+          title: Text('Advanced',
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: _subColor)),
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: EdgeInsets.zero,
+          children: [
+            _buildExactSizeInputs(layer),
+            const SizedBox(height: 6),
+            Text('Blend Mode',
+                style: TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: blends.map((b) {
+                final sel = layer.blendMode == b;
+                return _choicePill(
+                  label: _blendLabel(b),
+                  selected: sel,
+                  onTap: () {
+                    setState(() => layer.blendMode = b);
+                    _scheduleAutosave();
+                  },
                 );
               }).toList(),
             ),
-            const SizedBox(height: 6),
-            _sliderRow(
-              'Contrast +%',
-              targetImg.filters.guillocheContrast,
-              0,
-              25,
-              (v) => setState(() => targetImg.filters.guillocheContrast = v),
-              onChangeEnd: (_) => _applyGuillocheBlend(targetImg),
-            ),
-            _sliderRow(
-              'Bend',
-              targetImg.filters.guillocheBend,
-              0,
-              6,
-              (v) => setState(() => targetImg.filters.guillocheBend = v),
-              onChangeEnd: (_) => _applyGuillocheBlend(targetImg),
-            ),
-            _sliderRow(
-              'Skin Opacity',
-              targetImg.filters.guillocheOpacity,
-              75,
-              100,
-              (v) => setState(() => targetImg.filters.guillocheOpacity = v),
-              onChangeEnd: (_) => _applyGuillocheBlend(targetImg),
-            ),
-          ],
-          const SizedBox(height: 10),
-          // Mockup Effects panel (screen ⑪): category chips, live
-          // thumbnails, Intensity slider, "+ Import LUT (.cube)" tile.
-          // Same 15 presets as the old chips; the Guilloche preset is
-          // still reachable via the Guilloche toggle above.
-          EffectsPanel(
-            photo: _effectiveImagePath(targetImg) == null
-                ? null
-                : FileImage(File(_effectiveImagePath(targetImg)!)),
-            initialEffectName:
-                _matchEffectPresetName(targetImg, effectPresets),
-            onEffectChanged: (selection) {
-              _pushUndoSnapshot(label: 'Apply effect');
-              setState(() {
-                targetImg.filters = selection.settings;
-                targetImg.processedGuillocheBytes = null;
-              });
-              _scheduleAutosave();
-            },
-          ),
-          const SizedBox(height: 8),
-          // Mockup Adjust panel (screen ⑩): 7 chips + centre-zero slider
-          // + value badge + Reset. Replaces the four core sliders;
-          // Portrait Blur / Soft Glow / Pink Haze / Skin Smooth stay
-          // below as before. Highlights / Shadows / Sharpness have no
-          // backing field in FilterSettings yet, so the panel stores
-          // them and toFilterSettings ignores them (3 Dec pixel work).
-          AdjustPanel(
-            values: AdjustPanel.fromFilterSettings(targetImg.filters),
-            onChanged: (values) {
-              setState(() {
-                targetImg.filters =
-                    AdjustPanel.toFilterSettings(values);
-              });
-              _scheduleAutosave();
-            },
-            onReset: () {
-              _pushUndoSnapshot(label: 'Reset adjustments');
-              setState(() {
-                targetImg.filters = targetImg.filters.copy()
-                  ..brightness = 1.0
-                  ..contrast = 1.0
-                  ..saturate = 1.0
-                  ..sepia = 0.0;
-              });
-              _scheduleAutosave();
-            },
-          ),
-          _sliderRow(
-            'Portrait Blur V3',
-            targetImg.filters.portraitBlur,
-            0,
-            100,
-            (v) => setState(() => targetImg.filters.portraitBlur = v),
-            onChangeEnd: (_) => _scheduleAutosave(),
-          ),
-          _sliderRow(
-            'Soft Glow',
-            targetImg.filters.softGlow,
-            0,
-            100,
-            (v) => setState(() => targetImg.filters.softGlow = v),
-            onChangeEnd: (_) => _scheduleAutosave(),
-          ),
-          _sliderRow(
-            'Pink Haze',
-            targetImg.filters.rosyTint,
-            0,
-            100,
-            (v) => setState(() => targetImg.filters.rosyTint = v),
-            onChangeEnd: (_) => _scheduleAutosave(),
-          ),
-          _sliderRow(
-            'Skin Smooth',
-            targetImg.filters.skinSmooth,
-            0,
-            100,
-            (v) => setState(() => targetImg.filters.skinSmooth = v),
-            onChangeEnd: (_) => _scheduleAutosave(),
-          ),
-          if (editableImageCount >= 2) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -6574,1182 +6805,167 @@ class _StudioScreenState extends State<StudioScreen>
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: _borderColor),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Apply to all images',
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: _subColor),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: const Text('Black & White',
-                        style: TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.w600)),
-                    activeColor: _amber,
-                    value: _applyAllBw,
-                    onChanged: (v) => setState(() {
-                      _applyAllBw = v;
-                      if (v) _applyAllGuilloche = false;
-                    }),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: const Text('Guilloche',
-                        style: TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.w600)),
-                    activeColor: _amber,
-                    value: _applyAllGuilloche,
-                    onChanged: (v) => setState(() {
-                      _applyAllGuilloche = v;
-                      if (v) _applyAllBw = false;
-                    }),
-                  ),
-                  if (_applyAllGuilloche) ...[
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        ('banknote', 'Banknote'),
-                        ('rosette', 'Rosette'),
-                        ('mesh', 'Mesh'),
-                      ].map((pat) {
-                        final sel = _applyAllGuillochePattern == pat.$1;
-                        return Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 2),
-                            child: _choicePill(
-                              label: pat.$2,
-                              selected: sel,
-                              onTap: () => setState(
-                                  () => _applyAllGuillochePattern = pat.$1),
-                            ),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 4),
-                  ],
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: const Text('Remove white',
-                        style: TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.w600)),
-                    activeColor: _amber,
-                    value: _applyAllRemoveWhiteEnabled,
-                    onChanged: (v) =>
-                        setState(() => _applyAllRemoveWhiteEnabled = v),
-                  ),
-                  if (_applyAllRemoveWhiteEnabled)
-                    _sliderRow(
-                      'Remove white',
-                      _applyAllRemoveWhite,
-                      5,
-                      95,
-                      (v) => setState(() => _applyAllRemoveWhite = v),
-                    ),
-                  const SizedBox(height: 8),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _inkPrimary,
-                      foregroundColor: _onInkPrimary,
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10)),
-                    ),
-                    onPressed: _applyLookToAllImages,
-                    child: const Text('Apply',
-                        style: TextStyle(fontWeight: FontWeight.w800)),
+                  Text('Nudge (5px)',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: _subColor)),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _compactLayerIcon(Icons.arrow_back_rounded, 'Left', () {
+                        setState(() {
+                          layer.x -= 5;
+                          _clampLayerInPage(layer);
+                        });
+                        _scheduleAutosave();
+                      }),
+                      _compactLayerIcon(Icons.arrow_upward_rounded, 'Up', () {
+                        setState(() {
+                          layer.y -= 5;
+                          _clampLayerInPage(layer);
+                        });
+                        _scheduleAutosave();
+                      }),
+                      _compactLayerIcon(Icons.arrow_downward_rounded, 'Down', () {
+                        setState(() {
+                          layer.y += 5;
+                          _clampLayerInPage(layer);
+                        });
+                        _scheduleAutosave();
+                      }),
+                      _compactLayerIcon(Icons.arrow_forward_rounded, 'Right', () {
+                        setState(() {
+                          layer.x += 5;
+                          _clampLayerInPage(layer);
+                        });
+                        _scheduleAutosave();
+                      }),
+                      const SizedBox(width: 4),
+                      _compactLayerIcon(
+                        Icons.center_focus_strong_outlined,
+                        'Center on Canvas',
+                        () {
+                          setState(() {
+                            layer.x = (_page.width - layer.width) / 2;
+                            layer.y = (_page.height - layer.height) / 2;
+                            _clampLayerInPage(layer);
+                          });
+                          _scheduleAutosave();
+                        },
+                        color: _accentText,
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
           ],
-        ],
-      );
+        ),
+      ],
+    );
+  }
+
+  /// Image-layer controls from the old Design tab (ratio lock,
+  /// scale, corner radius). Flip lives in the overlay section, so
+  /// it is not repeated here.
+  Widget _buildImageControls(DesignLayer layer) {
+    final curScale =
+        ((layer.width / (_page.width <= 0 ? 1 : _page.width)) * 100.0)
+            .clamp(10.0, 250.0);
+    void applyImageScale(double pct) {
+      final safePct = pct.clamp(10.0, 250.0);
+      final ratio = layer.width / (layer.height <= 0 ? 1.0 : layer.height);
+      final nextW = (_page.width * safePct / 100.0).clamp(24.0, 4000.0);
+      setState(() {
+        layer.width = nextW;
+        if (layer.aspectLocked) {
+          layer.height =
+              (nextW / (ratio <= 0.05 ? 1.0 : ratio)).clamp(24.0, 4000.0);
+        }
+        _clampLayerInPage(layer);
+      });
     }
 
-    // TAB 1: OVERLAY & TRANSFORM
-    if (_inspectorTab == 1) {
-      if (layer == null) {
-        return Padding(
-          padding: const EdgeInsets.all(14),
-          child: Text(
-            'Tap any layer on the canvas to adjust exact Size, Opacity, Blend Mode, Rotation, or Nudge.',
-            style: TextStyle(color: _subColor, fontSize: 13),
-          ),
-        );
-      }
-      final blends = [
-        BlendMode.srcOver,
-        BlendMode.multiply,
-        BlendMode.screen,
-        BlendMode.overlay,
-        BlendMode.softLight,
-        BlendMode.hardLight,
-        BlendMode.darken,
-        BlendMode.lighten,
-        BlendMode.colorDodge,
-        BlendMode.colorBurn,
-        BlendMode.difference,
-        BlendMode.exclusion,
-      ];
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildSelectedLayerActionBar(layer),
-          if (layer.type == LayerType.image &&
-              layer.localImagePath != null) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: _borderColor),
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10)),
-                    ),
-                    onPressed: () => _rotateSelectedImage90(layer),
-                    icon: const Icon(Icons.rotate_90_degrees_cw_rounded,
-                        size: 17),
-                    label: const Text('Rotate 90°',
-                        style: TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.w700)),
-                  ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: layer.aspectLocked ? _inkPrimary : _chipBg,
+                  foregroundColor:
+                      layer.aspectLocked ? _onInkPrimary : _textColor,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _inkPrimary,
-                      foregroundColor: _onInkPrimary,
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10)),
-                    ),
-                    onPressed: () => _cropSelectedImage(layer),
-                    icon: Icon(Icons.crop_rounded,
-                        size: 17, color: _brandNibOnInk),
-                    label: const Text('Crop Image',
-                        style: TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.w700)),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            _buildFlipRow(layer),
-            const SizedBox(height: 10),
-          ],
-          _buildExactSizeInputs(layer),
-          const SizedBox(height: 6),
-          _sliderRow(
-            'Opacity',
-            layer.opacity,
-            0.0,
-            1.0,
-            (v) => setState(() => layer.opacity = v),
-            onChangeEnd: (_) => _scheduleAutosave(),
-          ),
-          _sliderRow(
-            'Rotation',
-            layer.rotation,
-            -180.0,
-            180.0,
-            (v) => setState(() => layer.rotation = v),
-            onChangeEnd: (_) => _scheduleAutosave(),
-          ),
-          const SizedBox(height: 6),
-          Text('Blend Mode',
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: blends.map((b) {
-              final sel = layer.blendMode == b;
-              return _choicePill(
-                label: _blendLabel(b),
-                selected: sel,
-                onTap: () {
-                  setState(() => layer.blendMode = b);
+                onPressed: () {
+                  setState(() => layer.aspectLocked = !layer.aspectLocked);
                   _scheduleAutosave();
                 },
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: _inputBg,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: _borderColor),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Align Layer on Canvas',
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: _subColor)),
-                    GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          layer.x = (_page.width - layer.width) / 2;
-                          layer.y = (_page.height - layer.height) / 2;
-                          _clampLayerInPage(layer);
-                        });
-                        _scheduleAutosave();
-                      },
-                      child: Text('Center Both',
-                          style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: _accentText)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _canvasAlignBtn(
-                          Icons.align_horizontal_left_rounded, 'Left', () {
-                        setState(() {
-                          layer.x = 0;
-                          _clampLayerInPage(layer);
-                        });
-                        _scheduleAutosave();
-                      }),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: _canvasAlignBtn(
-                          Icons.align_horizontal_center_rounded, 'Center', () {
-                        setState(() {
-                          layer.x = (_page.width - layer.width) / 2;
-                          _clampLayerInPage(layer);
-                        });
-                        _scheduleAutosave();
-                      }),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: _canvasAlignBtn(
-                          Icons.align_horizontal_right_rounded, 'Right', () {
-                        setState(() {
-                          layer.x = _page.width - layer.width;
-                          _clampLayerInPage(layer);
-                        });
-                        _scheduleAutosave();
-                      }),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _canvasAlignBtn(
-                          Icons.align_vertical_top_rounded, 'Top', () {
-                        setState(() {
-                          layer.y = 0;
-                          _clampLayerInPage(layer);
-                        });
-                        _scheduleAutosave();
-                      }),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: _canvasAlignBtn(
-                          Icons.align_vertical_center_rounded, 'Middle', () {
-                        setState(() {
-                          layer.y = (_page.height - layer.height) / 2;
-                          _clampLayerInPage(layer);
-                        });
-                        _scheduleAutosave();
-                      }),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: _canvasAlignBtn(
-                          Icons.align_vertical_bottom_rounded, 'Bottom', () {
-                        setState(() {
-                          layer.y = _page.height - layer.height;
-                          _clampLayerInPage(layer);
-                        });
-                        _scheduleAutosave();
-                      }),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: _inputBg,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: _borderColor),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('Nudge (5px)',
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: _subColor)),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _compactLayerIcon(Icons.arrow_back_rounded, 'Left', () {
-                      setState(() {
-                        layer.x -= 5;
-                        _clampLayerInPage(layer);
-                      });
-                      _scheduleAutosave();
-                    }),
-                    _compactLayerIcon(Icons.arrow_upward_rounded, 'Up', () {
-                      setState(() {
-                        layer.y -= 5;
-                        _clampLayerInPage(layer);
-                      });
-                      _scheduleAutosave();
-                    }),
-                    _compactLayerIcon(Icons.arrow_downward_rounded, 'Down', () {
-                      setState(() {
-                        layer.y += 5;
-                        _clampLayerInPage(layer);
-                      });
-                      _scheduleAutosave();
-                    }),
-                    _compactLayerIcon(Icons.arrow_forward_rounded, 'Right', () {
-                      setState(() {
-                        layer.x += 5;
-                        _clampLayerInPage(layer);
-                      });
-                      _scheduleAutosave();
-                    }),
-                    const SizedBox(width: 4),
-                    _compactLayerIcon(
-                      Icons.center_focus_strong_outlined,
-                      'Center on Canvas',
-                      () {
-                        setState(() {
-                          layer.x = (_page.width - layer.width) / 2;
-                          layer.y = (_page.height - layer.height) / 2;
-                          _clampLayerInPage(layer);
-                        });
-                        _scheduleAutosave();
-                      },
-                      color: _accentText,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
-
-    // TAB 0: DESIGN
-    if (layer == null) {
-      final bgColors = [
-        const Color(0xFF191C22),
-        const Color(0xFF000000),
-        const Color(0xFFFFFFFF),
-        const Color(0xFFFAF9F6),
-        Colors.transparent,
-      ];
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: _inkPrimary,
-              foregroundColor: _onInkPrimary,
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
-            ),
-            onPressed: _importCanvasImage,
-            icon: const Icon(Icons.upload_rounded, size: 18),
-            label: const Text('Import Canvas Image (Match Photo Size)',
-                style: TextStyle(fontWeight: FontWeight.w700)),
-          ),
-          const SizedBox(height: 12),
-          Text('Canvas Size Presets',
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              ('A4 Doc 992×1403', 992.0, 1403.0),
-              ('A4 Landscape 1403×992', 1403.0, 992.0),
-              ('Card 1050×600', 1050.0, 600.0),
-              ('Poster 900×1200', 900.0, 1200.0),
-              ('Square 1080×1080', 1080.0, 1080.0),
-              ('Story 1080×1920', 1080.0, 1920.0),
-              ('Wide 1280×720', 1280.0, 720.0),
-            ].map((pItem) {
-              final sel = (_page.width - pItem.$2).abs() < 2 &&
-                  (_page.height - pItem.$3).abs() < 2;
-              return _choicePill(
-                label: pItem.$1,
-                selected: sel,
-                onTap: () {
-                  _pushUndoSnapshot();
-                  setState(() {
-                    _page.width = pItem.$2;
-                    _page.height = pItem.$3;
-                    for (final l in _page.layers) {
-                      _clampLayerInPage(l);
-                    }
-                  });
-                  _scheduleAutosave();
-                },
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: _ExactNumberBox(
-                  key: ValueKey('pgw_${_page.id}'),
-                  value: _page.width,
-                  min: 200,
-                  max: 4096,
-                  labelText: 'Canvas W',
-                  onChanged: (v) {
-                    setState(() => _page.width = v);
-                    _scheduleAutosave();
-                  },
-                ),
+                icon: Icon(layer.aspectLocked ? Icons.lock : Icons.lock_open,
+                    size: 16),
+                label: Text(
+                    layer.aspectLocked ? 'Ratio Locked' : 'Free Stretch',
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _ExactNumberBox(
-                  key: ValueKey('pgh_${_page.id}'),
-                  value: _page.height,
-                  min: 200,
-                  max: 4096,
-                  labelText: 'Canvas H',
-                  onChanged: (v) {
-                    setState(() => _page.height = v);
-                    _scheduleAutosave();
-                  },
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text('Canvas Background',
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            children: bgColors.map((c) {
-              final sel = _page.backgroundColor.value == c.value;
-              return GestureDetector(
-                onTap: () {
-                  setState(() => _page.backgroundColor = c);
-                  _scheduleAutosave();
-                },
-                child: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: c == Colors.transparent ? _chipBg : c,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: sel ? _amber : _borderColor,
-                      width: sel ? 2.5 : 1.2,
-                    ),
-                  ),
-                  child: c == Colors.transparent
-                      ? Icon(Icons.grid_on_rounded, size: 17, color: _subColor)
-                      : (sel
-                          ? Icon(
-                              Icons.check_rounded,
-                              size: 18,
-                              color: c.computeLuminance() > 0.5
-                                  ? Colors.black
-                                  : Colors.white,
-                            )
-                          : null),
-                ),
-              );
-            }).toList(),
-          ),
-        ],
-      );
-    }
-
-    if (layer.type == LayerType.text) {
-      final fontItems = _availableTextFontOptions();
-      final strokePalette = <Color>[
-        const Color(0xFF000000),
-        const Color(0xFFFFFFFF),
-        _brandNib,
-        const Color(0xFFE11D48),
-        const Color(0xFF2563EB),
-        const Color(0xFF047857),
-      ];
-      final shadowPalette = <Color>[
-        const Color(0x80000000),
-        const Color(0xCC000000),
-        const Color(0x99FFFFFF),
-        const Color(0x99F59E0B),
-        const Color(0x991D4ED8),
-      ];
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildSelectedLayerActionBar(layer),
-          // Mockup Roman→Urdu live conversion (3-way toggle: Roman /
-          // Urdu / English). In Roman mode the panel reports converted
-          // Urdu text; the layer switches to Nastaliq (line-height 2.3,
-          // Nastaliq-safe) when Urdu is produced. The plain field below
-          // stays as the direct editor and mirrors the converted text.
-          RomanUrduTextPanel(
-            key: ValueKey('ru_${layer.id}'),
-            initialText: layer.text,
-            initialScript: layer.isRtl
-                ? RomanUrduScript.urdu
-                : RomanUrduScript.english,
-            onTextChanged: (text, script) {
-              setState(() {
-                layer.text = text;
-                layer.isRtl = script == 'urdu';
-                if (script == 'urdu' &&
-                    layer.fontFamily != 'NotoNastaliqUrdu') {
-                  layer.fontFamily = 'NotoNastaliqUrdu';
-                  layer.lineHeight = 2.3;
-                }
-                _textController.text = text;
-              });
-              _scheduleAutosave();
-            },
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _textController,
-            textDirection: layer.isRtl ? TextDirection.rtl : TextDirection.ltr,
-            minLines: 1,
-            maxLines: null,
-            enableInteractiveSelection: true,
-            style: const TextStyle(fontSize: 16, height: 1.45),
-            decoration: InputDecoration(
-              labelText: 'Edit Text (Urdu / English)',
-              suffixIcon: IconButton(
-                tooltip: 'Copy text',
-                icon: const Icon(Icons.copy_rounded, size: 19),
-                onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: layer.text));
-                  if (!mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Text copied',
-                          maxLines: 1, overflow: TextOverflow.ellipsis),
-                      duration: Duration(seconds: 2),
-                    ),
-                  );
-                },
-              ),
-            ),
-            onChanged: (val) {
-              setState(() => layer.text = val);
-              _scheduleAutosave();
-            },
-          ),
-          const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('Font Family (${fontItems.length})',
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: _subColor)),
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                onPressed: () => _openFontPickerForLayer(layer),
-                icon: Icon(Icons.font_download_outlined,
-                    size: 15, color: _accentText),
-                label: Text('Font Picker',
-                    style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: _accentText)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              ...fontItems.map((f) {
-              return _choicePill(
-                label: f.$2,
-                fontFamily: f.$1,
-                selected: layer.fontFamily == f.$1,
-                onTap: () {
-                  setState(() {
-                    layer.fontFamily = f.$1;
-                    layer.isRtl = f.$3;
-                    layer.lineHeight = f.$4;
-                    if (f.$1 == 'IBMPlexSansArabicSemiBold')
-                      layer.fontWeight = 600;
-                  });
-                  _scheduleAutosave();
-                },
-              );
-            }),
-            _choicePill(
-              label: '+ Install .TTF',
-              selected: false,
-              onTap: _openFontsLibrarySheet,
             ),
           ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              _choicePill(
-                label: 'Regular',
-                selected: layer.fontWeight < 550,
-                onTap: () {
-                  setState(() => layer.fontWeight = 400);
+        ),
+        _sliderRow(
+          'Image Scale %',
+          curScale,
+          10,
+          250,
+          applyImageScale,
+          onChangeEnd: (_) => _scheduleAutosave(),
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: _borderColor)),
+                onPressed: () {
+                  applyImageScale(curScale - 10);
                   _scheduleAutosave();
                 },
+                child: const Text('− Smaller'),
               ),
-              const SizedBox(width: 8),
-              _choicePill(
-                label: 'SemiBold',
-                selected: layer.fontWeight >= 550 && layer.fontWeight < 680,
-                onTap: () {
-                  setState(() => layer.fontWeight = 600);
-                  _scheduleAutosave();
-                },
-              ),
-              const SizedBox(width: 8),
-              _choicePill(
-                label: 'Bold',
-                selected: layer.fontWeight >= 680,
-                onTap: () {
-                  setState(() => layer.fontWeight = 700);
-                  _scheduleAutosave();
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          _sliderRow(
-            'Text Scale',
-            layer.fontSize,
-            12,
-            200,
-            (v) => setState(() => layer.fontSize = v),
-            onChangeEnd: (_) => _scheduleAutosave(),
-          ),
-          _sliderRow(
-            'Letter Space',
-            layer.letterSpacing,
-            -2,
-            24,
-            (v) => setState(() => layer.letterSpacing = v),
-            onChangeEnd: (_) => _scheduleAutosave(),
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: _borderColor)),
-                  onPressed: () {
-                    setState(() => layer.fontSize =
-                        (layer.fontSize - 6).clamp(12.0, 200.0));
-                    _scheduleAutosave();
-                  },
-                  child: const Text('A− Smaller'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: _borderColor)),
-                  onPressed: () {
-                    setState(() => layer.fontSize =
-                        (layer.fontSize + 6).clamp(12.0, 200.0));
-                    _scheduleAutosave();
-                  },
-                  child: const Text('A+ Larger'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text('Text Alignment',
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: _textAlignBtn(
-                  Icons.format_align_left_rounded,
-                  'Left',
-                  (layer.textAlign ??
-                          (layer.isRtl ? TextAlign.right : TextAlign.left)) ==
-                      TextAlign.left,
-                  () {
-                    setState(() => layer.textAlign = TextAlign.left);
-                    _scheduleAutosave();
-                  },
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: _textAlignBtn(
-                  Icons.format_align_center_rounded,
-                  'Center',
-                  layer.textAlign == TextAlign.center,
-                  () {
-                    setState(() => layer.textAlign = TextAlign.center);
-                    _scheduleAutosave();
-                  },
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: _textAlignBtn(
-                  Icons.format_align_right_rounded,
-                  'Right',
-                  (layer.textAlign ??
-                          (layer.isRtl ? TextAlign.right : TextAlign.left)) ==
-                      TextAlign.right,
-                  () {
-                    setState(() => layer.textAlign = TextAlign.right);
-                    _scheduleAutosave();
-                  },
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: _textAlignBtn(
-                  Icons.format_align_justify_rounded,
-                  'Justify',
-                  layer.textAlign == TextAlign.justify,
-                  () {
-                    setState(() => layer.textAlign = TextAlign.justify);
-                    _scheduleAutosave();
-                  },
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Text('Script Direction:',
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: _subColor)),
-              const SizedBox(width: 8),
-              _choicePill(
-                label: 'RTL (Urdu/Arabic)',
-                selected: layer.isRtl,
-                onTap: () {
-                  setState(() {
-                    layer.isRtl = true;
-                    layer.textAlign ??= TextAlign.right;
-                  });
-                  _scheduleAutosave();
-                },
-              ),
-              const SizedBox(width: 6),
-              _choicePill(
-                label: 'LTR (English)',
-                selected: !layer.isRtl,
-                onTap: () {
-                  setState(() {
-                    layer.isRtl = false;
-                    layer.textAlign ??= TextAlign.left;
-                  });
-                  _scheduleAutosave();
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text('Text Color',
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 10,
-            children: [
-              const Color(0xFFFFFFFF),
-              _amber,
-              const Color(0xFF0F172A),
-              const Color(0xFF10B981),
-              const Color(0xFFE11D48),
-              const Color(0xFF2563EB),
-            ].map((c) {
-              final sel = layer.textColor.value == c.value;
-              return GestureDetector(
-                onTap: () {
-                  setState(() => layer.textColor = c);
-                  _scheduleAutosave();
-                },
-                child: Container(
-                  width: 30,
-                  height: 30,
-                  margin: const EdgeInsets.all(5),
-                  decoration: BoxDecoration(
-                    color: c,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: sel ? _amber : _borderColor,
-                      width: sel ? 3 : 1.2,
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 10),
-          Text('Text Highlight Box',
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 10,
-            children: [
-              Colors.transparent,
-              const Color(0xCC000000),
-              const Color(0xE6FFFFFF),
-              _amber,
-              const Color(0xFF047857),
-              const Color(0xFFB91C1C),
-            ].map((c) {
-              final sel = layer.textBgColor.value == c.value;
-              return GestureDetector(
-                onTap: () {
-                  setState(() => layer.textBgColor = c);
-                  _scheduleAutosave();
-                },
-                child: Container(
-                  width: 30,
-                  height: 30,
-                  margin: const EdgeInsets.all(5),
-                  decoration: BoxDecoration(
-                    color: c == Colors.transparent ? _chipBg : c,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                        color: sel ? _amber : _borderColor,
-                        width: sel ? 3 : 1.2),
-                  ),
-                  child: c == Colors.transparent
-                      ? Icon(Icons.block_rounded, size: 15, color: _subColor)
-                      : null,
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: _inputBg,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: _borderColor),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text('Text Stroke (Outline)',
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: _subColor)),
-                    const Spacer(),
-                    if (layer.textStrokeWidth > 0.05)
-                      _choicePill(
-                        label: 'Off',
-                        selected: false,
-                        onTap: () {
-                          setState(() => layer.textStrokeWidth = 0.0);
-                          _scheduleAutosave();
-                        },
-                      ),
-                  ],
-                ),
-                _sliderRow(
-                  'Stroke Width',
-                  layer.textStrokeWidth,
-                  0,
-                  16,
-                  (v) => setState(() => layer.textStrokeWidth = v),
-                  onChangeEnd: (_) => _scheduleAutosave(),
-                ),
-                Wrap(
-                  spacing: 10,
-                  children: strokePalette.map((c) {
-                    final sel = layer.textStrokeColor.value == c.value;
-                    return GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          layer.textStrokeColor = c;
-                          if (layer.textStrokeWidth <= 0.05) {
-                            layer.textStrokeWidth = 3.0;
-                          }
-                        });
-                        _scheduleAutosave();
-                      },
-                      child: Container(
-                        width: 26,
-                        height: 26,
-                        margin: const EdgeInsets.all(7),
-                        decoration: BoxDecoration(
-                          color: c,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                              color: sel ? _brandNib : _borderColor,
-                              width: sel ? 2.6 : 1.2),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ],
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: _borderColor)),
+                onPressed: () {
+                  applyImageScale(curScale + 10);
+                  _scheduleAutosave();
+                },
+                child: const Text('+ Larger'),
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: _inputBg,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: _borderColor),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text('Soft Text Shadow',
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: _subColor)),
-                    const Spacer(),
-                    if (layer.textShadowBlur > 0.05 ||
-                        layer.textShadowOffsetX.abs() > 0.1 ||
-                        layer.textShadowOffsetY.abs() > 0.1)
-                      _choicePill(
-                        label: 'Off',
-                        selected: false,
-                        onTap: () {
-                          setState(() {
-                            layer.textShadowBlur = 0.0;
-                            layer.textShadowOffsetX = 0.0;
-                            layer.textShadowOffsetY = 0.0;
-                          });
-                          _scheduleAutosave();
-                        },
-                      ),
-                  ],
-                ),
-                _sliderRow(
-                  'Shadow Blur',
-                  layer.textShadowBlur,
-                  0,
-                  24,
-                  (v) => setState(() => layer.textShadowBlur = v),
-                  onChangeEnd: (_) => _scheduleAutosave(),
-                ),
-                _sliderRow(
-                  'Offset X',
-                  layer.textShadowOffsetX,
-                  -20,
-                  20,
-                  (v) => setState(() => layer.textShadowOffsetX = v),
-                  onChangeEnd: (_) => _scheduleAutosave(),
-                ),
-                _sliderRow(
-                  'Offset Y',
-                  layer.textShadowOffsetY,
-                  -20,
-                  20,
-                  (v) => setState(() => layer.textShadowOffsetY = v),
-                  onChangeEnd: (_) => _scheduleAutosave(),
-                ),
-                Wrap(
-                  spacing: 10,
-                  children: shadowPalette.map((c) {
-                    final sel = layer.textShadowColor.value == c.value;
-                    return GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          layer.textShadowColor = c;
-                          if (layer.textShadowBlur <= 0.05 &&
-                              layer.textShadowOffsetX.abs() < 0.1 &&
-                              layer.textShadowOffsetY.abs() < 0.1) {
-                            layer.textShadowBlur = 8.0;
-                            layer.textShadowOffsetY = 3.0;
-                          }
-                        });
-                        _scheduleAutosave();
-                      },
-                      child: Container(
-                        width: 26,
-                        height: 26,
-                        margin: const EdgeInsets.all(7),
-                        decoration: BoxDecoration(
-                          color: c.withOpacity(1.0),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                              color: sel ? _brandNib : _borderColor,
-                              width: sel ? 2.6 : 1.2),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
+          ],
+        ),
+        _sliderRow(
+          'Corner Radius',
+          layer.borderRadius,
+          0,
+          160,
+          (v) => setState(() => layer.borderRadius = v),
+          onChangeEnd: (_) => _scheduleAutosave(),
+        ),
+      ],
+    );
+  }
 
-    if (layer.type == LayerType.image) {
-      final curScale =
-          ((layer.width / (_page.width <= 0 ? 1 : _page.width)) * 100.0)
-              .clamp(10.0, 250.0);
-      void applyImageScale(double pct) {
-        final safePct = pct.clamp(10.0, 250.0);
-        final ratio = layer.width / (layer.height <= 0 ? 1.0 : layer.height);
-        final nextW = (_page.width * safePct / 100.0).clamp(24.0, 4000.0);
-        setState(() {
-          layer.width = nextW;
-          if (layer.aspectLocked) {
-            layer.height =
-                (nextW / (ratio <= 0.05 ? 1.0 : ratio)).clamp(24.0, 4000.0);
-          }
-          _clampLayerInPage(layer);
-        });
-      }
-
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildSelectedLayerActionBar(layer),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: layer.aspectLocked ? _inkPrimary : _chipBg,
-                    foregroundColor:
-                        layer.aspectLocked ? _onInkPrimary : _textColor,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                  onPressed: () {
-                    setState(() => layer.aspectLocked = !layer.aspectLocked);
-                    _scheduleAutosave();
-                  },
-                  icon: Icon(layer.aspectLocked ? Icons.lock : Icons.lock_open,
-                      size: 16),
-                  label: Text(
-                      layer.aspectLocked ? 'Ratio Locked' : 'Free Stretch',
-                      style: const TextStyle(fontWeight: FontWeight.w600)),
-                ),
-              ),
-            ],
-          ),
-          _sliderRow(
-            'Image Scale %',
-            curScale,
-            10,
-            250,
-            applyImageScale,
-            onChangeEnd: (_) => _scheduleAutosave(),
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: _borderColor)),
-                  onPressed: () {
-                    applyImageScale(curScale - 10);
-                    _scheduleAutosave();
-                  },
-                  child: const Text('− Smaller'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: _borderColor)),
-                  onPressed: () {
-                    applyImageScale(curScale + 10);
-                    _scheduleAutosave();
-                  },
-                  child: const Text('+ Larger'),
-                ),
-              ),
-            ],
-          ),
-          _sliderRow(
-            'Corner Radius',
-            layer.borderRadius,
-            0,
-            160,
-            (v) => setState(() => layer.borderRadius = v),
-            onChangeEnd: (_) => _scheduleAutosave(),
-          ),
-          const SizedBox(height: 6),
-          _buildFlipRow(layer),
-        ],
-      );
-    }
-
+  /// Shape controls from the old Design tab (style, fill, border).
+  Widget _buildShapeControls(DesignLayer layer) {
     const shapeTypes = <(String, String)>[
       ('rect', 'Rectangle'),
       ('rounded', 'Rounded'),
@@ -7772,7 +6988,6 @@ class _StudioScreenState extends State<StudioScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSelectedLayerActionBar(layer),
         Text('Shape Style',
             style: TextStyle(
                 fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
@@ -7938,6 +7153,44 @@ class _StudioScreenState extends State<StudioScreen>
           if (!layer.isCanvasBackground) ...[
             const SizedBox(width: 6),
             InkWell(
+              onTap: () {
+                _pushUndoSnapshot(
+                    label: layer.locked ? 'Unlock layer' : 'Lock layer');
+                setState(() => layer.locked = !layer.locked);
+                _scheduleAutosave();
+              },
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 12),
+                decoration: BoxDecoration(
+                  color: _chipBg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: _borderColor),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                        layer.locked
+                            ? Icons.lock_outline_rounded
+                            : Icons.lock_open_rounded,
+                        size: 13.5,
+                        color: _textColor),
+                    const SizedBox(width: 4),
+                    Text(layer.locked ? 'Unlock' : 'Lock',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: _textColor)),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          if (!layer.isCanvasBackground) ...[
+            const SizedBox(width: 6),
+            InkWell(
               onTap: _deleteSelectedLayer,
               borderRadius: BorderRadius.circular(10),
               child: Container(
@@ -7969,8 +7222,8 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
-  /// Flip H/V row, shared by the Design tab (image branch) and the Photo
-  /// tab (image branch) — previously Design-only. (H3)
+  /// Flip H/V row, shared by the overlay section and the image
+  /// controls. (H3)
   Widget _buildFlipRow(DesignLayer layer) {
     return Row(
       children: [
@@ -9341,6 +8594,9 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
+  /// Writes a base64 / data-URI image into `qalamix_images/` and returns
+  /// the local path. Restored from git history (Phase 1 removed it with
+  /// the More-sheet Import entry) — the import helper below needs it.
   Future<String?> _writeBase64ToLocalImage(
       String b64OrDataUri, String prefix) async {
     try {
@@ -9366,37 +8622,9 @@ class _StudioScreenState extends State<StudioScreen>
     }
   }
 
-  String _blendLabel(BlendMode b) {
-    switch (b) {
-      case BlendMode.srcOver:
-        return 'Normal';
-      case BlendMode.multiply:
-        return 'Multiply';
-      case BlendMode.screen:
-        return 'Screen';
-      case BlendMode.overlay:
-        return 'Overlay';
-      case BlendMode.softLight:
-        return 'Soft Light';
-      case BlendMode.hardLight:
-        return 'Hard Light';
-      case BlendMode.darken:
-        return 'Darken';
-      case BlendMode.lighten:
-        return 'Lighten';
-      case BlendMode.colorDodge:
-        return 'Color Dodge';
-      case BlendMode.colorBurn:
-        return 'Color Burn';
-      case BlendMode.difference:
-        return 'Difference';
-      case BlendMode.exclusion:
-        return 'Exclusion';
-      default:
-        return b.name;
-    }
-  }
-
+  /// Import a `.qalamix.json` project file (Phase 2 integration, plan
+  /// R12): restored from git history — the More-sheet entry is gone, so
+  /// Projects is its home now (header Import button below).
   Future<void> _importProjectFile() async {
     try {
       String? raw;
@@ -9437,6 +8665,39 @@ class _StudioScreenState extends State<StudioScreen>
       );
     }
   }
+
+
+  String _blendLabel(BlendMode b) {
+    switch (b) {
+      case BlendMode.srcOver:
+        return 'Normal';
+      case BlendMode.multiply:
+        return 'Multiply';
+      case BlendMode.screen:
+        return 'Screen';
+      case BlendMode.overlay:
+        return 'Overlay';
+      case BlendMode.softLight:
+        return 'Soft Light';
+      case BlendMode.hardLight:
+        return 'Hard Light';
+      case BlendMode.darken:
+        return 'Darken';
+      case BlendMode.lighten:
+        return 'Lighten';
+      case BlendMode.colorDodge:
+        return 'Color Dodge';
+      case BlendMode.colorBurn:
+        return 'Color Burn';
+      case BlendMode.difference:
+        return 'Difference';
+      case BlendMode.exclusion:
+        return 'Exclusion';
+      default:
+        return b.name;
+    }
+  }
+
 
   static final List<_PhotoEffectSpec> _photoEffectSpecs = [
     _PhotoEffectSpec(
@@ -9633,7 +8894,7 @@ class _StudioScreenState extends State<StudioScreen>
           _project = fresh;
           _pageIndex = 0;
           _selectedLayerId = layerId;
-          _inspectorTab = 2;
+          _panelKind = _StudioPanel.advanced;
           _sheetExpanded = true;
           _sheetTall = false;
           _clearUndoHistory();
@@ -9817,7 +9078,7 @@ class _StudioScreenState extends State<StudioScreen>
           _project = fresh;
           _pageIndex = 0;
           _selectedLayerId = null;
-          _inspectorTab = 0;
+          _panelKind = null;
           _sheetExpanded = _sheetExpandedOnStudioEntry();
           _sheetUserCollapsed = false;
           _sheetTall = false;
@@ -9828,6 +9089,9 @@ class _StudioScreenState extends State<StudioScreen>
         unawaited(_generateAndCacheProjectThumb(fresh));
       },
     );
+    // First project created from the New Project sheet — show the 3
+    // coach marks (first run only).
+    await _showCoachMarksIfNeeded();
   }
 
   // Grade 1: hub view builders. Home / Templates / Docs Tools live in
@@ -9848,7 +9112,12 @@ class _StudioScreenState extends State<StudioScreen>
         _navIndex = 4;
         _docsTool = null;
       }),
-      onObjectEraser: _openObjectEraser,
+      // Phase 2 integration (W3 job entries): start a job directly
+      // instead of opening the empty studio — Shop photo runs the BG
+      // remover, Eid post opens the template, Status opens a blank 9:16.
+      onShopPhoto: () => _openPhotoWithAiTool(removeBackground: true),
+      onEidPost: () => _useTemplate('eid-post'),
+      onStatusPost: () => _createBlankProject(1080, 1920, 'WhatsApp Status'),
       onFontPicker: _openFontPickerForHome,
       onNotificationsTap: () {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -9919,6 +9188,15 @@ class _StudioScreenState extends State<StudioScreen>
 
   /// Opens an existing project in the Studio — same steps as tapping a
   /// project card in the Projects list.
+  /// First-run guided flow (Phase 2 integration, plan §"First-run
+  /// guided flow"): 3 coach marks on the first project the user creates
+  /// (template / job / blank). No-ops after the first showing — the flag
+  /// lives in `qalamix_coach_marks_seen.txt`.
+  Future<void> _showCoachMarksIfNeeded() async {
+    if (!mounted) return;
+    await CoachMarks.showIfNeeded(context);
+  }
+
   Future<void> _openExistingProject(DesignProject proj) async {
     setState(() {
       _project = proj;
@@ -9964,7 +9242,7 @@ class _StudioScreenState extends State<StudioScreen>
       _project = fresh;
       _pageIndex = 0;
       _selectedLayerId = null;
-      _inspectorTab = 0;
+      _panelKind = null;
       _sheetExpanded = _sheetExpandedOnStudioEntry();
       _sheetTall = false;
       _sheetUserCollapsed = false;
@@ -9975,6 +9253,9 @@ class _StudioScreenState extends State<StudioScreen>
       _inStudio = true;
     });
     unawaited(_generateAndCacheProjectThumb(fresh));
+    // First project created from a template — show the 3 coach marks
+    // (first run only).
+    await _showCoachMarksIfNeeded();
   }
 
   /// Grade 1: Home AI tools — pick a photo, open it in the Studio as a
@@ -10027,7 +9308,7 @@ class _StudioScreenState extends State<StudioScreen>
       _project = fresh;
       _pageIndex = 0;
       _selectedLayerId = layerId;
-      _inspectorTab = 1;
+      _panelKind = _StudioPanel.advanced;
       _sheetExpanded = false;
       _sheetTall = false;
       _clearUndoHistory();
@@ -10037,22 +9318,26 @@ class _StudioScreenState extends State<StudioScreen>
       _inStudio = true;
     });
     unawaited(_generateAndCacheProjectThumb(fresh));
-    final layer = _page.layers.firstWhere(
-      (l) => l.id == layerId,
-      orElse: () => _page.layers.first,
-    );
     if (removeBackground) {
-      await _applyBackgroundRemoval(layer);
+      // Phase 2 (M3): the Home "Shop photo" job runs the SAME BG flow
+      // as the rail BG button (remover + finish strip).
+      await _openBgRemoverFlow();
     } else {
-      await _applyEnhance(layer);
+      // Phase 2 (M2): the Home "Enhance" job opens the one Enhance UI
+      // (Looks sheet) instead of auto-running the baked Enhance.
+      await _openLooksSheet();
     }
+    // First project created from a photo job — show the 3 coach marks
+    // (first run only).
+    await _showCoachMarksIfNeeded();
   }
 
   /// Mockup screen ③: "My Projects" header + ＋ button, search with
   /// clear, sort chips, and a 2-column grid of cards (thumbnail 92px,
   /// name 12px, meta "Today • 1080 × 1080" from the project's real
   /// first-page size). New Project lives in the header ＋ and the Create
-  /// action; Import .qalamix moved to the More sheet.
+  /// action. Import .qalamix was in the More sheet (removed in Phase 1 —
+  /// integration adds the entry here in Projects).
   Widget _buildProjectsView() {
     final query = _projectSearchQuery.trim();
     return Center(
@@ -10083,6 +9368,25 @@ class _StudioScreenState extends State<StudioScreen>
                     alignment: Alignment.center,
                     child: Icon(
                       Icons.add_rounded,
+                      size: 20,
+                      color: _textColor,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                InkWell(
+                  onTap: _importProjectFile,
+                  borderRadius: BorderRadius.circular(18),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF78716C).withOpacity(0.12),
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      Icons.file_upload_outlined,
                       size: 20,
                       color: _textColor,
                     ),
@@ -10142,11 +9446,6 @@ class _StudioScreenState extends State<StudioScreen>
                           ? null
                           : _openBatchEdit,
                       child: const Text('Batch edit'),
-                    ),
-                    PasteEditsButton(
-                      enabled: _copiedFilters != null &&
-                          _selectedProjectIds.isNotEmpty,
-                      onPasteEdits: _pasteCopiedFiltersToSelected,
                     ),
                     TextButton(
                       onPressed: () => setState(() {
@@ -11153,6 +10452,7 @@ class _StudioScreenState extends State<StudioScreen>
           setState(() {
             _page.layers.add(layer);
             _selectedLayerId = layer.id;
+            _panelKind = _StudioPanel.advanced;
             _sheetExpanded = true;
             _sheetTall = false;
             _inStudio = true;
@@ -11250,6 +10550,7 @@ class _StudioScreenState extends State<StudioScreen>
     setState(() {
       _page.layers.add(layer);
       _selectedLayerId = layer.id;
+      _panelKind = _StudioPanel.advanced;
       _sheetExpanded = true;
       _sheetTall = false;
       _inStudio = true;
@@ -13037,7 +12338,7 @@ class _StudioScreenState extends State<StudioScreen>
         _page.layers.add(newLayer);
         _selectedLayerId = newLayer.id;
         _textController.text = newLayer.text;
-        _inspectorTab = 0;
+        _panelKind = _StudioPanel.text;
       }
       _inStudio = true;
     });
@@ -13799,7 +13100,7 @@ class _StudioScreenState extends State<StudioScreen>
                         _clampLayerInPage(l);
                       }
                       _selectedLayerId = null;
-                      _inspectorTab = 2;
+                      _panelKind = _StudioPanel.advanced;
                       _inStudio = true;
                     });
                   }

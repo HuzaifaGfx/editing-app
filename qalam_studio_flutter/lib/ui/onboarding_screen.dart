@@ -565,3 +565,237 @@ class _PickCard extends StatelessWidget {
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// First-project coach marks (studio simplification, Phase 3).
+//
+// A 3-step tour shown on the user's FIRST project only — research: 3-step
+// tours complete at 72% vs 7-step tours at 16%, so this is deliberately
+// kept to three steps and nothing more:
+//   1. "Tap to change the photo"
+//   2. "Tap to change the text"
+//   3. "Tap Export"
+//
+// Same persistence style as [OnboardingFlow]: a plain text flag file
+// (`qalamix_coach_marks_seen.txt`) in the app documents directory, no new
+// packages. The tour is a dimmed overlay with one bottom card per step —
+// it points at nothing on screen (no anchor geometry is exposed by the
+// canvas), so each step names the exact thing to tap instead of drawing
+// an arrow at a guessed position.
+//
+// Wiring (one call, from the coordinator when a project is opened):
+//   await CoachMarks.showIfNeeded(context);
+// Call it when the studio opens a project the user just created from a
+// template or a job entry; it returns false (and shows nothing) once the
+// flag is set, so later projects are never interrupted.
+// ---------------------------------------------------------------------------
+
+/// Show-once gate + persistence for the first-project coach marks.
+class CoachMarks {
+  CoachMarks._();
+
+  static const String _flagFileName = 'qalamix_coach_marks_seen.txt';
+
+  /// The three steps, in order. Kept to 3 on purpose (see above).
+  static const List<({String title, String body})> steps =
+      <({String title, String body})>[
+    (
+      title: 'Tap to change the photo',
+      body: 'Tap any photo on the canvas to swap it for one of yours. '
+          'The size and place stay the same.',
+    ),
+    (
+      title: 'Tap to change the text',
+      body: 'Tap any text to edit it — font, size and colour are right '
+          'there. Type in Roman Urdu and it converts live.',
+    ),
+    (
+      title: 'Tap Export',
+      body: 'When it looks right, tap Export at the top right to save '
+          'it or share it straight to WhatsApp.',
+    ),
+  ];
+
+  /// True when the coach marks have NOT been shown yet.
+  static Future<bool> shouldShow() async {
+    try {
+      final docsDir = await getApplicationDocumentsDirectory();
+      final file = File(p.join(docsDir.path, _flagFileName));
+      if (!file.existsSync()) {
+        return true;
+      }
+      return file.readAsStringSync().trim() != 'true';
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Persist that the coach marks were shown (finished or skipped).
+  static Future<void> markSeen() async {
+    try {
+      final docsDir = await getApplicationDocumentsDirectory();
+      final file = File(p.join(docsDir.path, _flagFileName));
+      await file.writeAsString('true');
+    } catch (_) {}
+  }
+
+  /// Push the coach-marks overlay if it has not been seen yet.
+  ///
+  /// Returns true when the overlay was shown, false when it was already
+  /// seen and nothing was pushed. The seen-flag is written before the
+  /// overlay appears, so the tour never shows twice.
+  static Future<bool> showIfNeeded(BuildContext context) async {
+    if (!await shouldShow()) {
+      return false;
+    }
+    await markSeen();
+    await Navigator.of(context).push<bool>(
+      PageRouteBuilder<bool>(
+        opaque: false,
+        barrierDismissible: false,
+        pageBuilder: (_, __, ___) => const CoachMarksOverlay(),
+      ),
+    );
+    return true;
+  }
+}
+
+/// The coach-marks overlay: dimmed scrim + one bottom card per step,
+/// with step dots ("1 of 3"), Next / "Got it" and a Skip link.
+class CoachMarksOverlay extends StatefulWidget {
+  const CoachMarksOverlay({super.key});
+
+  @override
+  State<CoachMarksOverlay> createState() => _CoachMarksOverlayState();
+}
+
+class _CoachMarksOverlayState extends State<CoachMarksOverlay> {
+  int _step = 0;
+  bool _finished = false;
+
+  void _finish() {
+    if (_finished) {
+      return;
+    }
+    _finished = true;
+    Navigator.of(context).pop(true);
+  }
+
+  void _next() {
+    if (_step >= CoachMarks.steps.length - 1) {
+      _finish();
+      return;
+    }
+    setState(() {
+      _step += 1;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    final step = CoachMarks.steps[_step];
+    final bool isLast = _step == CoachMarks.steps.length - 1;
+
+    return Scaffold(
+      backgroundColor: Colors.black.withOpacity(0.6),
+      body: SafeArea(
+        child: Column(
+          children: <Widget>[
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: _finish,
+                child: const Text(
+                  'Skip tour →',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+            const Spacer(),
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    'STEP ${_step + 1} OF ${CoachMarks.steps.length}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFFB45309),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    step.title,
+                    style: const TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.02,
+                      height: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    step.body,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: colors.onSurfaceVariant,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      for (int i = 0; i < CoachMarks.steps.length; i++)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: _Dot(active: i == _step),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: _next,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFF59E0B),
+                        foregroundColor: const Color(0xFF1C1917),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: Text(
+                        isLast ? 'Got it ✓' : 'Next →',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

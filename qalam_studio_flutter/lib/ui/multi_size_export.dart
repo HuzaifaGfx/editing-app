@@ -88,21 +88,33 @@ class SavedSizePreset {
 /// The actual reframe + file writing stays with the coordinator: [onExportAll]
 /// reports the checked size ids in [MultiSizeOption.options] order.
 ///
-/// Wiring:
+/// Wiring — the section is shown in the export sheet's footer slot, so
+/// one sheet offers both the single export and the multi-size export:
 ///
 /// ```dart
-/// MultiSizeExportSection(
-///   isPro: isProUser, // coordinator's Pro flag
-///   initialSelected: const ['9:16'],
-///   onExportAll: (sizeIds) {
-///     // Run the existing export once per size id, reframed.
+/// ExportSheet.show(
+///   context,
+///   canvasWidth: _page.width,
+///   canvasHeight: _page.height,
+///   onExport: (request) {
+///     // Run the existing export with request.format / request.scale /
+///     // request.jpgQuality, reframed to request.preset.
 ///   },
-///   onNeedsPro: () => PaywallTriggers.showIfLockedFeature(
-///     context,
-///     onChoosePlan: _onChoosePlan,
+///   footer: MultiSizeExportSection(
+///     isPro: isProUser, // coordinator's Pro flag
+///     initialSelected: const ['9:16'],
+///     onExportAll: (sizeIds) {
+///       // Run the existing export once per size id, reframed.
+///     },
+///     onNeedsPro: () => PaywallTriggers.showIfLockedFeature(
+///       context,
+///       onChoosePlan: _onChoosePlan,
+///     ),
 ///   ),
-/// )
+/// );
 /// ```
+/// It also works standalone in any scrollable sheet — the constructor
+/// takes only plain values and callbacks, with no hidden dependencies.
 class MultiSizeExportSection extends StatefulWidget {
   const MultiSizeExportSection({
     super.key,

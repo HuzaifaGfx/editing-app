@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'flag_store.dart';
+import 'styles_panel.dart';
 
 const _amber = Color(0xFFF59E0B);
 
@@ -117,11 +118,11 @@ class TemplateDetailScreen extends StatefulWidget {
   /// shown but not tappable.
   final ValueChanged<TemplateDetailData>? onRelatedTap;
 
-  static const List<String> styleNames = <String>[
-    'Shaadi Gold',
-    'Eid Green',
-    'Shop Clean',
-  ];
+  /// Style names — ONE name set (Phase 2, M10): derived from
+  /// [kStylePresets] (the Styles panel's list), so the detail screen's
+  /// "Styles:" row and the Styles panel can never drift apart.
+  static List<String> get styleNames =>
+      kStylePresets.map((preset) => preset.name).toList();
 
   /// Favourite flag for one template id (persisted flag file).
   static Future<bool> isFavourite(String templateId) =>

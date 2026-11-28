@@ -10,13 +10,22 @@ const _amber = Color(0xFFF59E0B);
 const _amberDark = Color(0xFFD97706);
 
 /// Grade 1 home screen (mockup screen ① + polish screen ⑳): app top bar,
-/// greeting, search, bento grid, recent projects and a Docs Tools entry.
-/// Pure UI — every action is a callback.
+/// greeting, search, job-first entries, bento grid, recent projects and a
+/// Docs Tools entry. Pure UI — every action is a callback.
 ///
-/// [onObjectEraser] and [onFontPicker] are TODO-wired by the coordinator
-/// (see the empty handlers passed in `studio_screen.dart`): the
-/// ObjectEraserScreen / FontPickerSheet already exist, they just need
-/// their photo / layer context wired up before the tiles can open them.
+/// Job-first entries (studio simplification, Phase 3 — PhotoRoom pattern):
+/// [onShopPhoto], [onEidPost] and [onStatusPost] start a job directly
+/// instead of opening the full studio on a blank canvas. Each falls back
+/// to an existing flow when the coordinator does not pass it: Shop photo
+/// → [onRemoveBackground] (pick a photo, background remover runs,
+/// finish strip, Export); Eid post → [onOpenTemplates]; Status →
+/// [onCreate]. The coordinator's preferred wiring is:
+/// * Shop photo → `_openPhotoWithAiTool(removeBackground: true)`
+/// * Eid post → `_useTemplate('eid-post')`
+/// * Status → `_createBlankProject(1080, 1920, 'WhatsApp Status')`
+///
+/// [onFontPicker] opens the FontPickerSheet (wired by the coordinator):
+/// pick a font, then open a new project with a sample text layer in it.
 class QalamixHomeScreen extends StatelessWidget {
   const QalamixHomeScreen({
     super.key,
@@ -30,9 +39,11 @@ class QalamixHomeScreen extends StatelessWidget {
     required this.onOpenProject,
     required this.onSeeAllProjects,
     required this.onOpenDocsTools,
-    required this.onObjectEraser,
     required this.onFontPicker,
     required this.onNotificationsTap,
+    this.onShopPhoto,
+    this.onEidPost,
+    this.onStatusPost,
     this.formatRelativeDay,
     this.onLearnTap,
     this.onSeeSample,
@@ -52,9 +63,16 @@ class QalamixHomeScreen extends StatelessWidget {
   final ValueChanged<DesignProject> onOpenProject;
   final VoidCallback onSeeAllProjects;
   final VoidCallback onOpenDocsTools;
-  final VoidCallback onObjectEraser;
+
   final VoidCallback onFontPicker;
   final VoidCallback onNotificationsTap;
+
+  /// Job-first entries. Null falls back to the existing flows
+  /// (see the class doc): Shop photo → [onRemoveBackground],
+  /// Eid post → [onOpenTemplates], Status → [onCreate].
+  final VoidCallback? onShopPhoto;
+  final VoidCallback? onEidPost;
+  final VoidCallback? onStatusPost;
 
   /// Formats a project updatedAt (ms) as 'Today' / 'Yesterday' /
   /// '12 Nov'. Falls back to a local formatter when null.
@@ -134,6 +152,8 @@ class QalamixHomeScreen extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           _buildSearchBar(context),
+          const SizedBox(height: 12),
+          _buildJobEntries(context),
           const SizedBox(height: 12),
           _buildBentoGrid(context),
           const SizedBox(height: 14),
@@ -361,8 +381,67 @@ class QalamixHomeScreen extends StatelessWidget {
     );
   }
 
+  /// Job-first entries (studio simplification, Phase 3 — PhotoRoom
+  /// pattern): three small cards that start a job directly instead of
+  /// opening the full studio on a blank canvas.
+  ///
+  /// * Shop photo — pick a photo → background remover runs → finish
+  ///   strip → Export ([onShopPhoto], else [onRemoveBackground]).
+  /// * Eid post — a ready Eid design ([onEidPost], else [onOpenTemplates]).
+  /// * Status — a 9:16 WhatsApp Status canvas ([onStatusPost], else
+  ///   [onCreate]).
+  Widget _buildJobEntries(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSectionHeader(context, 'Start a job'),
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: SpringScale(
+                child: _JobCard(
+                  glyph: '🛍️',
+                  title: 'Shop photo',
+                  subtitle: 'Remove BG • Export',
+                  onTap: onShopPhoto ?? onRemoveBackground,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: SpringScale(
+                child: _JobCard(
+                  glyph: '🌙',
+                  title: 'Eid post',
+                  subtitle: 'Ready Eid design',
+                  onTap: onEidPost ?? onOpenTemplates,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: SpringScale(
+                child: _JobCard(
+                  glyph: '💬',
+                  title: 'Status',
+                  subtitle: '9:16 WhatsApp',
+                  onTap: onStatusPost ?? onCreate,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   /// Mockup bento grid: 2 columns, gap 10. Hero spans both columns.
   /// Tiles are wrapped in [SpringScale] (Grade 2 press feedback).
+  ///
+  /// No Object Eraser tile here any more (plan H3 — hidden until the
+  /// 3 Dec model lands). Urdu Fonts takes the full row instead.
   Widget _buildBentoGrid(BuildContext context) {
     return Column(
       children: [
@@ -398,31 +477,13 @@ class QalamixHomeScreen extends StatelessWidget {
         const SizedBox(height: 10),
         SpringScale(child: _ReadyTemplatesTile(onTap: onOpenTemplates)),
         const SizedBox(height: 10),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: SpringScale(
-                child: _BentoTile(
-                  glyph: '🧹',
-                  title: 'Object Eraser',
-                  comingSoon: true,
-                  onTap: onObjectEraser,
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: SpringScale(
-                child: _BentoTile(
-                  glyph: 'Ｔ',
-                  title: 'Urdu Fonts',
-                  subtitle: 'Nastaliq + 40 fonts',
-                  onTap: onFontPicker,
-                ),
-              ),
-            ),
-          ],
+        SpringScale(
+          child: _BentoTile(
+            glyph: 'Ｔ',
+            title: 'Urdu Fonts',
+            subtitle: 'Nastaliq + 40 fonts',
+            onTap: onFontPicker,
+          ),
         ),
       ],
     );
@@ -553,6 +614,85 @@ class _HeroTile extends StatelessWidget {
   }
 }
 
+/// Job-first card (studio simplification, Phase 3): one compact card per
+/// job — glyph, title, one-line subtitle. Same radius / border language
+/// as [_BentoTile], amber-tinted so the jobs read as the fast path.
+class _JobCard extends StatelessWidget {
+  const _JobCard({
+    required this.glyph,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final String glyph;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Material(
+      color: Colors.transparent,
+      clipBehavior: Clip.antiAlias,
+      borderRadius: BorderRadius.circular(22),
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 84),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF292524) : const Color(0xFFFEF3C7),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: isDark
+                  ? const Color(0xFF44403C)
+                  : const Color(0xFFFDE68A),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                glyph,
+                style: TextStyle(
+                  fontSize: 18,
+                  color: colorScheme.onSurface,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: colorScheme.onSurface,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: colorScheme.onSurface.withOpacity(0.75),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Mockup bento tile: radius 22, padding 13, min-height 92. Tinted tiles
 /// use #FEF3C7 (light) / #292524 (dark); plain tiles are white (light) /
 /// #1C1917 (dark) with a #FDE68A (light) / #292524 (dark) border.
@@ -562,7 +702,6 @@ class _BentoTile extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.tinted = false,
-    this.comingSoon = false,
     required this.onTap,
   });
 
@@ -570,7 +709,6 @@ class _BentoTile extends StatelessWidget {
   final String title;
   final String? subtitle;
   final bool tinted;
-  final bool comingSoon;
   final VoidCallback onTap;
 
   @override
@@ -628,24 +766,7 @@ class _BentoTile extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              if (comingSoon)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1C1917),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: const Text(
-                    'COMING SOON',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFFFDE68A),
-                    ),
-                  ),
-                )
-              else if (subtitle != null)
+              if (subtitle != null)
                 Text(
                   subtitle!,
                   maxLines: 2,

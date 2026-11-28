@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/painting.dart';
 
+import '../ui/draw_strokes.dart';
+
 enum LayerType { text, image, shape }
 
 typedef ImportedImageWriter = Future<String?> Function(
@@ -527,11 +529,17 @@ class DesignProject {
   int updatedAt;
   List<DocumentPage> pages;
 
+  /// Freehand drawing for this project (Phase 2 integration). Optional
+  /// and additive: stored under the top-level `paths` key only when
+  /// non-null; old files without `paths` decode exactly as before.
+  StoredDrawStrokes? drawStrokes;
+
   DesignProject({
     required this.id,
     required this.name,
     required this.updatedAt,
     required this.pages,
+    this.drawStrokes,
   });
 
   String encode() => jsonEncode({
@@ -539,6 +547,7 @@ class DesignProject {
         'name': name,
         'updatedAt': updatedAt,
         'pages': pages.map((p) => p.toJson()).toList(),
+        if (drawStrokes != null) 'paths': drawStrokes!.toJson(),
       });
 
   factory DesignProject.decode(String raw) {
@@ -551,6 +560,7 @@ class DesignProject {
           .whereType<Map>()
           .map((p) => DocumentPage.fromJson(Map<String, dynamic>.from(p)))
           .toList(),
+      drawStrokes: StoredDrawStrokes.fromJson(map['paths']),
     );
   }
 }

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'flag_store.dart';
 
 const _amber = Color(0xFFF59E0B);
+const _amberDark = Color(0xFFB45309);
 
 /// Real Urdu preview text shown in every Urdu font row (mockup ⑫).
 const String kUrduFontPreview = 'قلمکس — ڈیزائن آسان';
@@ -248,15 +249,22 @@ class FontPickerSheet extends StatefulWidget {
     super.key,
     this.initialFamily,
     required this.onFontSelected,
+    this.onInstallTap,
   });
 
   final String? initialFamily;
   final ValueChanged<String> onFontSelected;
 
+  /// Install entry (Phase 2, M4): the one font picker also owns
+  /// installing — when provided, an "Install more fonts (.TTF)" row is
+  /// shown; tapping it closes the picker and opens the Fonts Library.
+  final VoidCallback? onInstallTap;
+
   static Future<void> show(
     BuildContext context, {
     String? initialFamily,
     required ValueChanged<String> onFontSelected,
+    VoidCallback? onInstallTap,
   }) {
     return showModalBottomSheet<void>(
       context: context,
@@ -273,6 +281,7 @@ class FontPickerSheet extends StatefulWidget {
         builder: (context, scrollController) => FontPickerSheet(
           initialFamily: initialFamily,
           onFontSelected: onFontSelected,
+          onInstallTap: onInstallTap,
         ),
       ),
     );
@@ -504,6 +513,29 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
                       color: colorScheme.onSurfaceVariant,
                     ),
                   ),
+                  // Phase 2 (M4): the one picker owns installing too.
+                  if (widget.onInstallTap != null) ...[
+                    const SizedBox(height: 12),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.file_download_outlined,
+                          color: _amberDark),
+                      title: const Text('Install more fonts (.TTF)',
+                          style: TextStyle(
+                              fontSize: 13, fontWeight: FontWeight.w700)),
+                      subtitle: const Text(
+                        'Browse, preview and install Urdu, Arabic & '
+                        'English fonts',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded,
+                          size: 18),
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        widget.onInstallTap!();
+                      },
+                    ),
+                  ],
                 ],
               ),
             ),

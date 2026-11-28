@@ -2,9 +2,9 @@
 ///
 /// Tap the photo to add an amber control point; drag a point to move it;
 /// pinch (two fingers) changes the selected point's radius, and the Radius
-/// slider does the same for users who find pinch fiddly. Four sliders
-/// (Brightness / Contrast / Saturation / Structure) plus one-tap ML Kit
-/// chips (Subject / Sky / Background) and an Amount slider.
+/// slider does the same for users who find pinch fiddly. Three sliders
+/// (Brightness / Contrast / Saturation) plus the one-tap Subject chip and
+/// an Amount slider.
 ///
 /// Honest limits (read from the existing code before writing this):
 /// * The live preview is UNMASKED: it runs the existing Adjust pipeline
@@ -12,14 +12,18 @@
 ///   same colour grade `layer_canvas.dart` applies to layers) over the
 ///   whole photo. Applying the values only inside a point's radius needs
 ///   masked pixel work in the image engine — that is 3 Dec engine work.
-/// * Only the Subject chip has a real ML Kit backing today: the BG
-///   remover's selfie segmentation (`removeBackgroundOffline` in
+/// * Only the Subject chip is shown: the BG remover's selfie
+///   segmentation (`removeBackgroundOffline` in
 ///   `lib/engine/background_removal.dart`) detects people. Sky and
-///   Background masks do not exist in the app yet, so those chips only
-///   report the choice via [onQuickMaskSelected]; the coordinator should
-///   show "coming on 3 Dec" until the engine lands.
-/// * Structure has no field in [FilterSettings], so in the preview it adds
-///   a small contrast lift; the real Structure pass is engine work too.
+///   Background masks do not exist in the app yet, so those chips are
+///   HIDDEN until the 3 Dec engine lands — they must not sit next to a
+///   working chip pretending to work. The [SelectiveMaskKind.sky] /
+///   [SelectiveMaskKind.background] enum values are kept so the
+///   coordinator's existing branches keep compiling.
+/// * Structure has no field in [FilterSettings] and no engine pass, so
+///   its slider is HIDDEN too. The [SelectiveValues.structure] field is
+///   kept (default 0) for the 3 Dec engine; it no longer folds into the
+///   preview contrast — a UI-only fake lift is worse than no slider.
 ///
 /// Wiring (coordinator):
 /// ```dart
@@ -93,14 +97,13 @@ class SelectiveValues {
   }
 
   /// Maps the -100..100 sliders onto the existing [FilterSettings] the
-  /// Adjust pipeline understands. Structure has no field there, so it
-  /// folds into a small contrast lift for the preview only.
+  /// Adjust pipeline understands. Structure is NOT folded in (it has no
+  /// engine pass — the slider is hidden until 3 Dec).
   FilterSettings toFilterSettings() {
     final amountScale = amount / 100;
     return FilterSettings(
       brightness: 1 + (brightness / 200) * amountScale,
-      contrast: (1 + (contrast / 200) * amountScale) *
-          (1 + (structure / 400) * amountScale),
+      contrast: 1 + (contrast / 200) * amountScale,
       saturate: 1 + (saturation / 100) * amountScale,
     );
   }
@@ -183,8 +186,9 @@ class SelectiveEditsPanel extends StatefulWidget {
   /// Fires on every slider change.
   final void Function(SelectiveValues values) onValuesChanged;
 
-  /// Fires when a one-tap chip is tapped. Subject is backed by the ML Kit
-  /// person segmentation; Sky / Background are UI-only until 3 Dec.
+  /// Fires when a one-tap chip is tapped. Only Subject is shown today —
+  /// it is backed by the ML Kit person segmentation; Sky / Background
+  /// are hidden until the 3 Dec engine lands.
   final void Function(SelectiveMaskKind kind) onQuickMaskSelected;
 
   @override
@@ -539,14 +543,6 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
             _emitValues();
           }),
         ),
-        _sliderRow(
-          'Structure',
-          _values.structure,
-          (v) => setState(() {
-            _values = _values.copyWith(structure: v);
-            _emitValues();
-          }),
-        ),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
@@ -561,8 +557,6 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
               ),
             ),
             _maskChip(SelectiveMaskKind.subject, 'Subject', '👤'),
-            _maskChip(SelectiveMaskKind.sky, 'Sky', '☁'),
-            _maskChip(SelectiveMaskKind.background, 'Background', '▦'),
           ],
         ),
         const SizedBox(height: 8),
@@ -606,8 +600,8 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
           ],
         ),
         const Text(
-          'Preview is unmasked (whole photo). Masked apply and Sky / '
-          'Background masks are 3 Dec engine work.',
+          'Preview is unmasked (whole photo). Sky / Background masks and '
+          'Structure are hidden until the 3 Dec engine lands.',
           style: TextStyle(
             fontFamily: 'PlusJakartaSans',
             fontSize: 11,
