@@ -3,23 +3,20 @@
 /// Tap the photo to add an amber control point; drag a point to move it;
 /// pinch (two fingers) changes the selected point's radius, and the Radius
 /// slider does the same for users who find pinch fiddly. Three sliders
-/// (Brightness / Contrast / Saturation) plus the one-tap Subject chip and
-/// an Amount slider.
+/// (Brightness / Contrast / Saturation) plus an Amount slider.
 ///
-/// Honest limits (read from the existing code before writing this):
+/// Honest limits (Fix #4 — the masked engine is 3 Dec work):
 /// * The live preview is UNMASKED: it runs the existing Adjust pipeline
 ///   ([buildLayerColorFilter] from `lib/engine/filter_matrix.dart`, the
 ///   same colour grade `layer_canvas.dart` applies to layers) over the
-///   whole photo. Applying the values only inside a point's radius needs
-///   masked pixel work in the image engine — that is 3 Dec engine work.
-/// * Only the Subject chip is shown: the BG remover's selfie
-///   segmentation (`removeBackgroundOffline` in
-///   `lib/engine/background_removal.dart`) detects people. Sky and
-///   Background masks do not exist in the app yet, so those chips are
-///   HIDDEN until the 3 Dec engine lands — they must not sit next to a
-///   working chip pretending to work. The [SelectiveMaskKind.sky] /
-///   [SelectiveMaskKind.background] enum values are kept so the
-///   coordinator's existing branches keep compiling.
+///   whole photo. The sliders below genuinely adjust the whole photo —
+///   nothing here edits only inside a point's radius yet.
+/// * Control points are recorded and kept for the 3 Dec masked engine;
+///   they do NOT change the photo today. The header says so instead of
+///   calling them "active".
+/// * NO one-tap mask chip is shown: Subject / Sky / Background masks do
+///   not exist in the app yet — a chip would pretend a mask was computed.
+///   The [SelectiveMaskKind] enum is kept for the 3 Dec engine.
 /// * Structure has no field in [FilterSettings] and no engine pass, so
 ///   its slider is HIDDEN too. The [SelectiveValues.structure] field is
 ///   kept (default 0) for the 3 Dec engine; it no longer folds into the
@@ -31,7 +28,6 @@
 ///   imageBytes: photoBytes,
 ///   onMaskChanged: (points) => _selectivePoints = points,
 ///   onValuesChanged: (values) => _selectiveValues = values,
-///   onQuickMaskSelected: (kind) => _applyQuickMask(kind), // Subject via ML Kit
 /// )
 /// ```
 library;
@@ -45,7 +41,9 @@ import '../models/design_project.dart';
 
 const Color _amber = Color(0xFFF59E0B);
 
-/// Which one-tap ML Kit mask the user picked (or none).
+/// Which one-tap mask the 3 Dec masked engine will compute (or none).
+/// Unused until then — no chip in the panel records a mask today, so
+/// nothing here may claim one was applied.
 enum SelectiveMaskKind { none, subject, sky, background }
 
 /// One control point. [position] is fractional (0..1) across the photo;
@@ -165,10 +163,8 @@ class SelectiveEditsPanel extends StatefulWidget {
     this.imageBytes,
     this.initialPoints = const [],
     this.initialValues = const SelectiveValues(),
-    this.initialMask = SelectiveMaskKind.none,
     required this.onMaskChanged,
     required this.onValuesChanged,
-    required this.onQuickMaskSelected,
   });
 
   /// Photo bytes for the preview; null shows a placeholder.
@@ -178,18 +174,11 @@ class SelectiveEditsPanel extends StatefulWidget {
 
   final SelectiveValues initialValues;
 
-  final SelectiveMaskKind initialMask;
-
   /// Fires whenever points are added, moved, removed or resized.
   final void Function(List<SelectivePoint> points) onMaskChanged;
 
   /// Fires on every slider change.
   final void Function(SelectiveValues values) onValuesChanged;
-
-  /// Fires when a one-tap chip is tapped. Only Subject is shown today —
-  /// it is backed by the ML Kit person segmentation; Sky / Background
-  /// are hidden until the 3 Dec engine lands.
-  final void Function(SelectiveMaskKind kind) onQuickMaskSelected;
 
   @override
   State<SelectiveEditsPanel> createState() => _SelectiveEditsPanelState();
@@ -198,7 +187,6 @@ class SelectiveEditsPanel extends StatefulWidget {
 class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
   late List<SelectivePoint> _points;
   late SelectiveValues _values;
-  late SelectiveMaskKind _mask;
   int _selectedIndex = -1;
   double _scaleStartRadius = 0.12;
 
@@ -207,7 +195,6 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
     super.initState();
     _points = List<SelectivePoint>.from(widget.initialPoints);
     _values = widget.initialValues;
-    _mask = widget.initialMask;
     if (_points.isNotEmpty) _selectedIndex = 0;
   }
 
@@ -228,10 +215,11 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
         _points[i].position.dy * size.height,
       );
       final distance = (Offset(
-            fractional.dx * size.width,
-            fractional.dy * size.height,
-          ) -
-          center).distance;
+                fractional.dx * size.width,
+                fractional.dy * size.height,
+              ) -
+              center)
+          .distance;
       if (distance < bestDistance) {
         bestDistance = distance;
         best = i;
@@ -283,25 +271,6 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
     );
   }
 
-  Widget _maskChip(SelectiveMaskKind kind, String label, String icon) {
-    final selected = _mask == kind;
-    return ChoiceChip(
-      label: Text('$icon $label'),
-      selected: selected,
-      onSelected: (_) {
-        setState(() => _mask = kind);
-        widget.onQuickMaskSelected(kind);
-      },
-      selectedColor: _amber.withOpacity(0.18),
-      labelStyle: TextStyle(
-        fontFamily: 'PlusJakartaSans',
-        fontSize: 12,
-        fontWeight: FontWeight.w700,
-        color: selected ? const Color(0xFF92400E) : null,
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -321,7 +290,7 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
                         end: Alignment.bottomRight,
                         colors: [Color(0xFFBAE6FD), Color(0xFFFDE68A)],
                       ),
-                      borderRadius: BorderRadius.circular(18),
+                      borderRadius: BorderRadius.circular(20),
                     ),
                     child: const Center(
                       child: Text(
@@ -336,7 +305,7 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
                     ),
                   )
                 : ClipRRect(
-                    borderRadius: BorderRadius.circular(18),
+                    borderRadius: BorderRadius.circular(20),
                     child: ColorFiltered(
                       colorFilter: buildLayerColorFilter(
                         _values.toFilterSettings(),
@@ -346,6 +315,8 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
                         fit: BoxFit.cover,
                         width: width,
                         height: height,
+                        cacheWidth: (width * 2).round(),
+                        cacheHeight: (height * 2).round(),
                       ),
                     ),
                   );
@@ -458,7 +429,7 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
             Text(
               _points.isEmpty
                   ? 'tap the photo to add a point'
-                  : '${_points.length} point${_points.length == 1 ? '' : 's'} active',
+                  : '${_points.length} point${_points.length == 1 ? '' : 's'} saved for the masked engine',
               style: const TextStyle(
                 fontFamily: 'PlusJakartaSans',
                 fontSize: 11,
@@ -510,8 +481,8 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
                   activeColor: _amber,
                   onChanged: (value) {
                     setState(() {
-                      _points[_selectedIndex] = _points[_selectedIndex]
-                          .copyWith(radius: value);
+                      _points[_selectedIndex] =
+                          _points[_selectedIndex].copyWith(radius: value);
                     });
                     _emitMask();
                   },
@@ -542,22 +513,6 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
             _values = _values.copyWith(saturation: v);
             _emitValues();
           }),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            const Text(
-              'One-tap:',
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            _maskChip(SelectiveMaskKind.subject, 'Subject', '👤'),
-          ],
         ),
         const SizedBox(height: 8),
         Row(
@@ -600,8 +555,10 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
           ],
         ),
         const Text(
-          'Preview is unmasked (whole photo). Sky / Background masks and '
-          'Structure are hidden until the 3 Dec engine lands.',
+          'Edits apply to the whole photo. Control points are saved for '
+          'the masked engine (3 Dec) — they don\'t change the photo yet. '
+          'Subject / Sky / Background masks and Structure are hidden until '
+          'then.',
           style: TextStyle(
             fontFamily: 'PlusJakartaSans',
             fontSize: 11,

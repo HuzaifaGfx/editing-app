@@ -33,8 +33,7 @@ class LearnStrip extends StatelessWidget {
 
   final ValueChanged<String> onLearnTap;
 
-  static const List<(String, Color, Color)> _videos =
-      <(String, Color, Color)>[
+  static const List<(String, Color, Color)> _videos = <(String, Color, Color)>[
     ('BG Remove — 30 sec', Color(0xFF0F766E), Color(0xFF134E4A)),
     ('Urdu Font Trick', Color(0xFFBE123C), Color(0xFF881337)),
     ('Making a Status', Color(0xFF2563EB), Color(0xFF1E3A8A)),
@@ -73,12 +72,12 @@ class LearnStrip extends StatelessWidget {
               final video = _videos[index];
               return InkWell(
                 onTap: () => onLearnTap(video.$1),
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
                 child: Container(
                   width: 148,
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(12),
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
@@ -161,8 +160,7 @@ class TemplateTeaserCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
               decoration: BoxDecoration(
                 color: Colors.white.withOpacity(0.9),
                 borderRadius: BorderRadius.circular(999),
@@ -278,10 +276,9 @@ class RecentProjectCardV3 extends StatelessWidget {
         PopupMenuItem<String>(
           value: 'delete',
           child: ListTile(
-            leading: Icon(Icons.delete_rounded,
-                size: 18, color: Color(0xFFDC2626)),
-            title: Text('Delete',
-                style: TextStyle(color: Color(0xFFDC2626))),
+            leading:
+                Icon(Icons.delete_rounded, size: 18, color: Color(0xFFDC2626)),
+            title: Text('Delete', style: TextStyle(color: Color(0xFFDC2626))),
             contentPadding: EdgeInsets.zero,
             dense: true,
           ),
@@ -322,8 +319,8 @@ class RecentProjectCardV3 extends StatelessWidget {
                 aspectRatio: 16 / 10,
                 child: ClipRRect(
                   borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(15),
-                    topRight: Radius.circular(15),
+                    topLeft: Radius.circular(16),
+                    topRight: Radius.circular(16),
                   ),
                   child: thumbnailBytes != null
                       ? Image.memory(
@@ -331,6 +328,8 @@ class RecentProjectCardV3 extends StatelessWidget {
                           fit: BoxFit.cover,
                           width: double.infinity,
                           height: double.infinity,
+                          cacheWidth: 1080,
+                          cacheHeight: 675,
                         )
                       : Container(
                           decoration: const BoxDecoration(
@@ -442,7 +441,7 @@ class HomeGhostEmptyState extends StatelessWidget {
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: _amber.withOpacity(0.16),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(12),
             ),
             child: const Icon(
               Icons.grid_view_rounded,
@@ -472,8 +471,7 @@ class HomeGhostEmptyState extends StatelessWidget {
             style: FilledButton.styleFrom(
               backgroundColor: _amber,
               foregroundColor: const Color(0xFF1C1917),
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(999),
               ),
@@ -532,8 +530,7 @@ class ProjectsEmptyState extends StatelessWidget {
             style: FilledButton.styleFrom(
               backgroundColor: _amber,
               foregroundColor: const Color(0xFF1C1917),
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(999),
               ),
@@ -608,8 +605,7 @@ class SearchNoResultsState extends StatelessWidget {
             style: FilledButton.styleFrom(
               backgroundColor: _amber,
               foregroundColor: const Color(0xFF1C1917),
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(999),
               ),

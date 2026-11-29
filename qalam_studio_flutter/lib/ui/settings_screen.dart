@@ -273,8 +273,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _switchRow(
                   icon: Icons.crop_free_rounded,
                   title: 'Margin guides',
-                  subtitle:
-                      'Show the safe-margin frame on the canvas.',
+                  subtitle: 'Show the safe-margin frame on the canvas.',
                   value: widget.marginGuides,
                   onChanged: widget.onMarginGuidesChanged!,
                 ),
@@ -505,9 +504,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(vertical: 9),
                   decoration: BoxDecoration(
-                    color: option.value == selected
-                        ? _amber
-                        : Colors.transparent,
+                    color:
+                        option.value == selected ? _amber : Colors.transparent,
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Row(
@@ -692,7 +690,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
         color: _amber.withOpacity(0.16),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Icon(icon, size: 18, color: _amber),
     );

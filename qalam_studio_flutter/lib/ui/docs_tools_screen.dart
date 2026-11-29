@@ -11,17 +11,17 @@ const _amber = Color(0xFFF59E0B);
 /// empty handlers passed in `studio_screen.dart`): the ProPaywallScreen
 /// and SettingsScreen already exist, they just need to be opened.
 ///
-/// No "Recent Documents" section: the app has no persisted saved-documents
-/// list to show — scanned pages live only in the current session
-/// (`_scannedPages` in `studio_screen.dart`), unnamed. The section is
-/// omitted rather than faked.
+/// Quick Fill is deliberately NOT here — it lives ONLY inside the
+/// Studio now (29 Nov 2026, Huzaifa). "My Scans" opens the scanner
+/// view: the document scanner + the scans of this session
+/// (`_scannedPages` in `studio_screen.dart`).
 class QalamixDocsToolsScreen extends StatelessWidget {
   const QalamixDocsToolsScreen({
     super.key,
     required this.onScanner,
-    required this.onFill,
     required this.onSignSeal,
     required this.onDocuments,
+    required this.onPaperMaker,
     required this.onProTap,
     required this.onSettings,
     required this.onHelp,
@@ -32,9 +32,11 @@ class QalamixDocsToolsScreen extends StatelessWidget {
   });
 
   final VoidCallback onScanner;
-  final VoidCallback onFill;
   final VoidCallback onSignSeal;
   final VoidCallback onDocuments;
+
+  /// Opens Paper Maker (My Papers) — exam papers, BISE-style.
+  final VoidCallback onPaperMaker;
 
   /// Opens the Pro paywall (TODO-wired by the coordinator).
   final VoidCallback onProTap;
@@ -108,7 +110,7 @@ class QalamixDocsToolsScreen extends StatelessWidget {
                 height: 34,
                 decoration: BoxDecoration(
                   color: _amber,
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 alignment: Alignment.center,
                 child: const Text(
@@ -185,12 +187,6 @@ class QalamixDocsToolsScreen extends StatelessWidget {
                 onTap: onScanner,
               ),
               _DocsToolCard(
-                icon: Icons.edit_note_rounded,
-                title: 'Fill Form',
-                description: 'Fill any PDF form with ease',
-                onTap: onFill,
-              ),
-              _DocsToolCard(
                 icon: Icons.draw_outlined,
                 title: 'Sign & Seal',
                 description: 'Add a signature and stamp',
@@ -198,9 +194,15 @@ class QalamixDocsToolsScreen extends StatelessWidget {
               ),
               _DocsToolCard(
                 icon: Icons.description_outlined,
-                title: 'My Documents',
-                description: 'All your saved documents',
+                title: 'My Scans',
+                description: 'Your scanned documents',
                 onTap: onDocuments,
+              ),
+              _DocsToolCard(
+                icon: Icons.quiz_outlined,
+                title: 'Paper Maker',
+                description: 'Make exam papers (BISE-style)',
+                onTap: onPaperMaker,
               ),
             ],
           ),
@@ -211,8 +213,8 @@ class QalamixDocsToolsScreen extends StatelessWidget {
           const SizedBox(height: 12),
           Center(
             child: Text(
-              'The old Fill / Sign / Docs tools live here now — nothing '
-              'is lost, only moved.',
+              'Sign & Seal and your scanned documents live here now — '
+              'nothing is lost, only moved.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 11,
@@ -444,7 +446,7 @@ class _DocsToolCard extends StatelessWidget {
                       color: isDark
                           ? const Color(0xFF292524)
                           : const Color(0xFFFEF3C7),
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(12),
                     ),
                     child: Icon(icon, size: 22, color: _amber),
                   ),

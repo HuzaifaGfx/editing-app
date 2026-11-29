@@ -1,11 +1,31 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:image/image.dart' as img;
 import '../models/design_project.dart';
 import 'filter_matrix.dart';
+
+/// Shared canvas zoom state (Option A). Owned by the studio and rendered
+/// in the top bar — the floating zoom pill over the canvas is gone.
+/// The canvas listens to it and applies external changes around the
+/// canvas centre; pinch and pan push their zoom back out to it, so the
+/// top bar always shows the same value.
+class CanvasZoomController extends ValueNotifier<double> {
+  CanvasZoomController() : super(1.0);
+
+  /// Current zoom, 0.4–4.0 (matches the canvas clamp).
+  double get zoom => value;
+
+  void setZoom(double v) {
+    value = v.clamp(0.4, 4.0).toDouble();
+  }
+
+  void reset() => setZoom(1.0);
+}
 
 class LayerCanvas extends StatefulWidget {
   final DocumentPage page;
@@ -18,6 +38,19 @@ class LayerCanvas extends StatefulWidget {
   final ValueChanged<String?> onSelectLayer;
   final ValueChanged<DesignLayer> onUpdateLayer;
   final VoidCallback? onInteractionStart;
+  final CanvasZoomController? zoomController;
+
+  /// L1: bumped by the studio on every slider tick. The artboard
+  /// painter listens to it and repaints without rebuilding any widget
+  /// (the studio never calls setState for a tick). Null = repaint only
+  /// when the widget rebuilds.
+  final Listenable? repaintListenable;
+
+  /// L2: true while a canvas-affecting slider is being dragged in the
+  /// studio — the painter then renders effects at preview quality
+  /// (blur stack skipped). The canvas also treats its own drags and
+  /// pinches as preview. Null = never preview from the studio side.
+  final ValueListenable<bool>? previewQuality;
 
   const LayerCanvas({
     super.key,
@@ -31,6 +64,9 @@ class LayerCanvas extends StatefulWidget {
     required this.onSelectLayer,
     required this.onUpdateLayer,
     this.onInteractionStart,
+    this.zoomController,
+    this.repaintListenable,
+    this.previewQuality,
   });
 
   @override
@@ -46,9 +82,22 @@ class _LayerCanvasState extends State<LayerCanvas> {
   final Set<String> _loadingImageKeys = {};
   final Map<String, String> _fileMtimeCache = {};
 
+  // L2: cached TextPainters (layout is the expensive part; paint is
+  // cheap) and a pre-composed vector Picture of the whole artboard,
+  // re-recorded only when the layer fingerprint changes while idle.
+  // The Picture records vector ops, so it re-rasters sharply at any
+  // zoom / DPR — it is not a bitmap snapshot.
+  final _TextPainterCache _textCache = _TextPainterCache();
+  ui.Picture? _staticPicture;
+  int _staticPictureVersion = -1;
+
   final Map<int, Offset> _activePointers = {};
   bool _isPinching = false;
   double _currentZoom = 1.0;
+  // Last laid-out viewport size, for applying external zoom changes
+  // around the canvas centre.
+  double _lastVw = 360.0;
+  double _lastVh = 800.0;
   DateTime _lastMultiTouchAt = DateTime.fromMillisecondsSinceEpoch(0);
   double _pinchStartDistance = 1.0;
   Offset _pinchStartFocal = Offset.zero;
@@ -74,22 +123,143 @@ class _LayerCanvasState extends State<LayerCanvas> {
   void initState() {
     super.initState();
     _syncDecodedImages();
+    widget.zoomController?.addListener(_onExternalZoom);
+    if (widget.zoomController != null) {
+      _currentZoom = widget.zoomController!.zoom;
+    }
   }
 
   @override
   void didUpdateWidget(covariant LayerCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
     _syncDecodedImages();
+    if (oldWidget.zoomController != widget.zoomController) {
+      oldWidget.zoomController?.removeListener(_onExternalZoom);
+      widget.zoomController?.addListener(_onExternalZoom);
+    }
+  }
+
+  /// An external zoom change (top-bar buttons): apply it around the
+  /// canvas centre using the last laid-out viewport size.
+  void _onExternalZoom() {
+    final c = widget.zoomController;
+    if (c == null) return;
+    if ((c.zoom - _currentZoom).abs() < 0.001) return;
+    _setZoomAroundCenter(c.zoom, _lastVw, _lastVh);
+  }
+
+  /// Push an internal zoom change (pinch / pan) out to the controller
+  /// so the top bar shows the same value. No loop: _onExternalZoom
+  /// returns early when the values already match.
+  void _syncZoomToController() {
+    final c = widget.zoomController;
+    if (c == null) return;
+    if ((c.zoom - _currentZoom).abs() < 0.001) return;
+    c.setZoom(_currentZoom);
   }
 
   @override
   void dispose() {
+    widget.zoomController?.removeListener(_onExternalZoom);
     _transformController.dispose();
+    _staticPicture?.dispose();
+    _staticPicture = null;
+    _textCache.dispose();
     for (final img in _decodedImages.values) {
       img.dispose();
     }
     _decodedImages.clear();
     super.dispose();
+  }
+
+  /// L2: a cheap fingerprint of everything the artboard painter reads.
+  /// Layers are mutated in place (drag handlers, studio sliders), so
+  /// object identity cannot tell us anything changed — this hash can.
+  /// It is what [_ArtboardPainter.shouldRepaint] compares, and what
+  /// decides whether the pre-composed Picture is still current.
+  int _artboardFingerprint(
+    DocumentPage page,
+    Map<String, ui.Image> layerImages,
+    bool forceTransparentBackground,
+    bool previewQuality,
+  ) {
+    final parts = <Object?>[
+      page.width,
+      page.height,
+      page.backgroundColor.value,
+      forceTransparentBackground,
+      previewQuality,
+    ];
+    for (final layer in page.layers) {
+      parts.add(layer.type.index);
+      parts.add(layer.visible);
+      parts.add(layer.x);
+      parts.add(layer.y);
+      parts.add(layer.width);
+      parts.add(layer.height);
+      parts.add(layer.rotation);
+      parts.add(layer.opacity);
+      parts.add(layer.blendMode.index);
+      if (layer.type == LayerType.text) {
+        parts.add(layer.text);
+        parts.add(layer.fontFamily);
+        parts.add(layer.fontSize);
+        parts.add(layer.fontWeight);
+        parts.add(layer.lineHeight);
+        parts.add(layer.textColor.value);
+        parts.add(layer.textAlign?.index);
+        parts.add(layer.isRtl);
+        parts.add(layer.textBgColor.value);
+        parts.add(layer.letterSpacing);
+        parts.add(layer.textStrokeColor.value);
+        parts.add(layer.textStrokeWidth);
+        parts.add(layer.textShadowColor.value);
+        parts.add(layer.textShadowBlur);
+        parts.add(layer.textShadowOffsetX);
+        parts.add(layer.textShadowOffsetY);
+      } else if (layer.type == LayerType.image) {
+        parts.add(_imageSourceKey(layer));
+        parts.add(layerImages[layer.id]?.width);
+        parts.add(layerImages[layer.id]?.height);
+        parts.add(layer.borderRadius);
+        parts.add(layer.flipX);
+        parts.add(layer.flipY);
+        parts.add(layer.aspectLocked);
+        parts.add(layer.objectFit.index);
+        final f = layer.filters;
+        parts.add(f.brightness);
+        parts.add(f.contrast);
+        parts.add(f.saturate);
+        parts.add(f.sepia);
+        parts.add(f.grayscale);
+        parts.add(f.removeWhite);
+        parts.add(f.blackAndWhite);
+        parts.add(f.guilloche);
+        parts.add(f.guillocheContrast);
+        parts.add(f.guillocheBend);
+        parts.add(f.guillocheOpacity);
+        parts.add(f.guillochePattern);
+        parts.add(f.softGlow);
+        parts.add(f.rosyTint);
+        parts.add(f.skinSmooth);
+        parts.add(f.portraitBlur);
+        parts.add(layer.processedWhiteRemovedBytes == null
+            ? null
+            : identityHashCode(layer.processedWhiteRemovedBytes));
+        parts.add(layer.processedWhiteRemovedBytes?.length);
+        parts.add(layer.processedGuillocheBytes == null
+            ? null
+            : identityHashCode(layer.processedGuillocheBytes));
+        parts.add(layer.processedGuillocheBytes?.length);
+      } else {
+        parts.add(layer.shapeKind);
+        parts.add(layer.textColor.value);
+        parts.add(layer.shapeStrokeColor.value);
+        parts.add(layer.shapeStrokeWidth);
+        parts.add(layer.borderRadius);
+      }
+    }
+    return Object.hashAll(parts);
   }
 
   /// Effective display source for an image layer, highest priority first:
@@ -191,16 +361,23 @@ class _LayerCanvasState extends State<LayerCanvas> {
         _loadingImageKeys.remove(key);
         return;
       }
-      final completer = Completer<ui.Image>();
-      ui.decodeImageFromList(bytes, (ui.Image result) {
-        if (!completer.isCompleted) completer.complete(result);
-      });
-      // decodeImageFromList has no error callback, so a corrupt image
-      // never completes the callback. Time out instead of hanging
-      // forever with the layer stuck in _loadingImageKeys.
-      final decoded = await completer.future.timeout(
-        const Duration(seconds: 10),
-      );
+      // L3: decode at most 2048 px on the longest side. A 48 MP photo
+      // is ~8000 px / ~48 MB decoded, but the canvas never shows more
+      // than 2048 px of it. Export decodes separately at export size
+      // (see renderPagePngBytes), so export quality is unaffected.
+      final decoded = await (() async {
+        final codec = await ui.instantiateImageCodec(
+          bytes!,
+          targetWidth: 2048,
+          targetHeight: 2048,
+        );
+        try {
+          return (await codec.getNextFrame()).image;
+        } finally {
+          codec.dispose();
+        }
+      })()
+          .timeout(const Duration(seconds: 10));
       if (!mounted) {
         _loadingImageKeys.remove(key);
         decoded.dispose();
@@ -273,13 +450,7 @@ class _LayerCanvasState extends State<LayerCanvas> {
       _currentZoom = clamped;
       _transformController.value = nextMatrix;
     });
-  }
-
-  void _resetZoom() {
-    setState(() {
-      _currentZoom = 1.0;
-      _transformController.value = Matrix4.identity();
-    });
+    _syncZoomToController();
   }
 
   Offset _layerCenterGlobal(DesignLayer layer) {
@@ -306,10 +477,49 @@ class _LayerCanvasState extends State<LayerCanvas> {
       }
     }
 
+    // L2: preview quality while the user is dragging something — a
+    // canvas drag/pinch, or a slider drag in the studio (via the
+    // notifier). The painter then skips the blur stack; the full stack
+    // is re-applied when the interaction ends (see _ArtboardPainter).
+    final previewQuality = (widget.previewQuality?.value ?? false) ||
+        _isPinching ||
+        _activePointers.isNotEmpty;
+    final fingerprint = _artboardFingerprint(
+      page,
+      layerImages,
+      widget.forceTransparentBackground,
+      previewQuality,
+    );
+    // L2 pre-compose: while idle, re-record the whole artboard into one
+    // vector Picture when the layers changed. During an interaction we
+    // paint live at preview quality instead — no re-record per frame.
+    // The Picture is rebuilt from the same painter, so what it shows is
+    // exactly what a live paint shows.
+    if (!previewQuality && fingerprint != _staticPictureVersion) {
+      final recorder = ui.PictureRecorder();
+      final recordCanvas = Canvas(
+        recorder,
+        Rect.fromLTWH(0, 0, page.width, page.height),
+      );
+      _ArtboardPainter(
+        page: page,
+        layerImages: layerImages,
+        forceTransparentBackground: widget.forceTransparentBackground,
+        layersVersion: fingerprint,
+        textCache: _textCache,
+      ).paint(recordCanvas, Size(page.width, page.height));
+      final nextPicture = recorder.endRecording();
+      _staticPicture?.dispose();
+      _staticPicture = nextPicture;
+      _staticPictureVersion = fingerprint;
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final availW = math.max(1.0, constraints.maxWidth - 12.0);
         final availH = math.max(1.0, constraints.maxHeight - 12.0);
+        _lastVw = constraints.maxWidth;
+        _lastVh = constraints.maxHeight;
         final fitScale = math.min(
           availW / math.max(1.0, page.width),
           availH / math.max(1.0, page.height),
@@ -378,6 +588,7 @@ class _LayerCanvasState extends State<LayerCanvas> {
                   _lastMultiTouchAt = DateTime.now();
                   if ((targetScale - _currentZoom).abs() > 0.01) {
                     setState(() => _currentZoom = targetScale);
+                    _syncZoomToController();
                   }
                 }
               },
@@ -414,6 +625,7 @@ class _LayerCanvasState extends State<LayerCanvas> {
                       _transformController.value.getMaxScaleOnAxis();
                   if ((nextZoom - _currentZoom).abs() > 0.02) {
                     setState(() => _currentZoom = nextZoom);
+                    _syncZoomToController();
                   }
                 },
                 onInteractionEnd: (_) {
@@ -467,15 +679,11 @@ class _LayerCanvasState extends State<LayerCanvas> {
                                   // Single unified Canvas Picture: guarantees all 12 BlendModes and 0..100% Opacity
                                   // composite accurately against page background & lower layers in both Impeller & Skia.
                                   Positioned.fill(
-                                    child: CustomPaint(
-                                      isComplex: true,
-                                      willChange: true,
-                                      painter: _ArtboardPainter(
-                                        page: page,
-                                        layerImages: layerImages,
-                                        forceTransparentBackground:
-                                            widget.forceTransparentBackground,
-                                      ),
+                                    child: _buildArtboardPaint(
+                                      page: page,
+                                      layerImages: layerImages,
+                                      fingerprint: fingerprint,
+                                      previewQuality: previewQuality,
                                     ),
                                   ),
                                   // Interactive gesture hit-targets & clipped selection box (pure hit layer, zero artwork)
@@ -730,180 +938,47 @@ class _LayerCanvasState extends State<LayerCanvas> {
                 ),
               ),
             ),
-            if (selectedLayer != null && !selectedLayer.locked)
-              Positioned(
-                top: 8,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(
-                  child: Center(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: (isDark ? const Color(0xFF1A1E26) : Colors.white)
-                            .withOpacity(0.92),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: isDark
-                              ? const Color(0xFF2D3340)
-                              : const Color(0xFFE2E8F0),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                  color: Color(0xFF111317),
-                                  shape: BoxShape.circle)),
-                          const SizedBox(width: 4),
-                          Text('Scale',
-                              style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: isDark
-                                      ? Colors.white70
-                                      : Colors.black87)),
-                          const SizedBox(width: 10),
-                          Container(
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                  color: Color(0xFF0EA5E9),
-                                  shape: BoxShape.circle)),
-                          const SizedBox(width: 4),
-                          Text('Rotate',
-                              style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: isDark
-                                      ? Colors.white70
-                                      : Colors.black87)),
-                          const SizedBox(width: 10),
-                          Container(
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                  color: Color(0xFF10B981),
-                                  shape: BoxShape.circle)),
-                          const SizedBox(width: 4),
-                          Text('Box Width',
-                              style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: isDark
-                                      ? Colors.white70
-                                      : Colors.black87)),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            Positioned(
-              right: 12,
-              bottom: 12,
-              child: Material(
-                elevation: isDark ? 6 : 3,
-                shadowColor: Colors.black.withOpacity(0.28),
-                borderRadius: BorderRadius.circular(10),
-                color: isDark
-                    ? const Color(0xFF1A1E26).withOpacity(0.94)
-                    : Colors.white.withOpacity(0.96),
-                child: Container(
-                  height: 40,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: isDark
-                          ? const Color(0xFF2D3340)
-                          : const Color(0xFFE2E8F0),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _zoomStepBtn(
-                        icon: Icons.remove_rounded,
-                        tooltip: 'Zoom Out',
-                        isDark: isDark,
-                        onTap: () => _setZoomAroundCenter(
-                          _currentZoom - 0.25,
-                          constraints.maxWidth,
-                          constraints.maxHeight,
-                        ),
-                      ),
-                      Container(
-                        width: 1,
-                        height: 20,
-                        color: isDark ? Colors.white12 : Colors.black12,
-                      ),
-                      InkWell(
-                        onTap: _resetZoom,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 12),
-                          child: Text(
-                            '${(_currentZoom * 100).round()}%',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: isDark
-                                  ? const Color(0xFFF1F5F9)
-                                  : const Color(0xFF0F172A),
-                            ),
-                          ),
-                        ),
-                      ),
-                      Container(
-                        width: 1,
-                        height: 20,
-                        color: isDark ? Colors.white12 : Colors.black12,
-                      ),
-                      _zoomStepBtn(
-                        icon: Icons.add_rounded,
-                        tooltip: 'Zoom In',
-                        isDark: isDark,
-                        onTap: () => _setZoomAroundCenter(
-                          _currentZoom + 0.25,
-                          constraints.maxWidth,
-                          constraints.maxHeight,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
           ],
         );
       },
     );
   }
 
-  Widget _zoomStepBtn({
-    required IconData icon,
-    required String tooltip,
-    required bool isDark,
-    required VoidCallback onTap,
+  /// L2: the artboard CustomPaint. `willChange` follows the live
+  /// preview state: a canvas drag/pinch flips it via the canvas state's
+  /// own rebuilds, and a studio slider drag flips it via [previewQuality]
+  /// (which changes without a widget rebuild, so it gets its own
+  /// listener here). The painter repaints through the studio's tick
+  /// notifier, not through rebuilds.
+  Widget _buildArtboardPaint({
+    required DocumentPage page,
+    required Map<String, ui.Image> layerImages,
+    required int fingerprint,
+    required bool previewQuality,
   }) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: SizedBox(
-          width: 40,
-          height: 40,
-          child: Icon(
-            icon,
-            size: 19,
-            color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155),
+    Widget paint(bool preview) => CustomPaint(
+          // Mostly static canvas — hint the rasterizer to cache it;
+          // only an active drag/pinch/slider move is "changing".
+          isComplex: true,
+          willChange: preview,
+          painter: _ArtboardPainter(
+            page: page,
+            layerImages: layerImages,
+            forceTransparentBackground: widget.forceTransparentBackground,
+            layersVersion: fingerprint,
+            previewQuality: preview,
+            textCache: _textCache,
+            staticPicture: _staticPicture,
+            staticPictureVersion: _staticPictureVersion,
+            repaint: widget.repaintListenable,
           ),
-        ),
+        );
+    final studioPreview = widget.previewQuality;
+    if (studioPreview == null) return paint(previewQuality);
+    return ValueListenableBuilder<bool>(
+      valueListenable: studioPreview,
+      builder: (context, studioValue, _) => paint(
+        studioValue || _isPinching || _activePointers.isNotEmpty,
       ),
     );
   }
@@ -1195,27 +1270,91 @@ class _LayerCanvasState extends State<LayerCanvas> {
 /// so every BlendMode (Multiply, Screen, Overlay, Soft Light, etc.) and Opacity (0..100%)
 /// blends reliably across Images (with Filters/Blur/Glow/Rounded/Flip), Text, and Shapes
 /// on both Impeller and Skia as well as PNG/PDF exports.
+///
+/// L2: the painter never allocates a Paint/Path inside paint() (all paints
+/// are fields, reset before each use), TextPainter layout is cached in
+/// [textCache] (layout is the expensive part; paint is cheap), and when
+/// [staticPicture] holds a pre-composed Picture of this exact layer state
+/// paint() is a single drawPicture. [previewQuality] renders effects at
+/// preview quality (blur stack skipped) during a drag/slider move; the
+/// full stack is re-applied when the interaction ends.
 class _ArtboardPainter extends CustomPainter {
   final DocumentPage page;
   final Map<String, ui.Image> layerImages;
   final bool forceTransparentBackground;
 
-  const _ArtboardPainter({
+  /// Fingerprint of everything paint() reads (see
+  /// _LayerCanvasState._artboardFingerprint). What shouldRepaint
+  /// compares — layers are mutated in place, so identity is useless.
+  final int layersVersion;
+
+  /// True while a drag/slider move is in progress: skip the blur stack.
+  final bool previewQuality;
+
+  /// TextPainter layout cache owned by the canvas state. Null on the
+  /// export path (single paint, nothing to reuse).
+  final _TextPainterCache? textCache;
+
+  /// Pre-composed Picture of the whole artboard at [layersVersion],
+  /// recorded by the canvas state while idle. Null on the export path.
+  final ui.Picture? staticPicture;
+  final int staticPictureVersion;
+
+  // Reused paints — set every field before each use; never allocate in
+  // paint(). (Fresh Paint() defaults to opaque black, so the colour is
+  // reset to black wherever the original code used a fresh Paint.)
+  final Paint _bgPaint = Paint();
+  final Paint _blendPaint = Paint();
+  final Paint _alphaPaint = Paint();
+  final Paint _gradeLayerPaint = Paint();
+  final Paint _imagePaint = Paint()..filterQuality = FilterQuality.medium;
+  final Paint _plainLayerPaint = Paint();
+  final Paint _blurLayerPaint = Paint();
+  final Paint _tintedBlurPaint = Paint();
+  final Paint _maskPaint = Paint();
+  final Paint _rosyPaint = Paint();
+  final Paint _textBgPaint = Paint();
+  final Path _shapePath = Path();
+  final Paint _shapeFillPaint = Paint()..style = PaintingStyle.fill;
+  final Paint _shapeStrokePaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeJoin = StrokeJoin.round;
+
+  // Soft-glow "plus" filter: white at 24% opacity (0.24 * 255 = 61).
+  // A const, so the blur pass does not allocate a ColorFilter per frame.
+  static const ColorFilter _softGlowPlusFilter =
+      ColorFilter.mode(Color(0x3DFFFFFF), ui.BlendMode.plus);
+
+  _ArtboardPainter({
     required this.page,
     required this.layerImages,
     required this.forceTransparentBackground,
+    this.layersVersion = 0,
+    this.previewQuality = false,
+    this.textCache,
+    this.staticPicture,
+    this.staticPictureVersion = -1,
+    super.repaint,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
+    // L2 fast path: the pre-composed Picture of this exact layer state
+    // (background + all layers). A single drawPicture replaces the
+    // whole live paint.
+    if (staticPicture != null &&
+        staticPictureVersion == layersVersion &&
+        !previewQuality) {
+      canvas.drawPicture(staticPicture!);
+      return;
+    }
+
     canvas.save();
     canvas.clipRect(Offset.zero & size);
 
     if (!forceTransparentBackground && page.backgroundColor.alpha > 0) {
-      canvas.drawRect(
-        Offset.zero & size,
-        Paint()..color = page.backgroundColor,
-      );
+      _bgPaint.color = page.backgroundColor;
+      canvas.drawRect(Offset.zero & size, _bgPaint);
     }
 
     for (final layer in page.layers) {
@@ -1240,19 +1379,49 @@ class _ArtboardPainter extends CustomPainter {
         final hasStroke =
             layer.textStrokeWidth > 0.05 && layer.textStrokeColor.alpha > 0;
 
-        preparedTextPainter = _buildTextPainter(
-          layer,
-          innerW,
-          isStrokePass: false,
-          includeShadow: !hasStroke,
-        );
-        if (hasStroke) {
-          preparedStrokePainter = _buildTextPainter(
+        // L2: layout() (shaping + measuring, incl. expensive Nastaliq
+        // shaping) runs once per unique text/style/width, not once per
+        // frame. The cache key covers every field _buildTextPainter
+        // reads; a miss rebuilds and re-layouts.
+        final cache = textCache;
+        if (cache != null) {
+          preparedTextPainter = cache.getOrBuild(
+            _textPainterKey(layer, innerW,
+                isStrokePass: false, includeShadow: !hasStroke),
+            () => _buildTextPainter(
+              layer,
+              innerW,
+              isStrokePass: false,
+              includeShadow: !hasStroke,
+            ),
+          );
+          if (hasStroke) {
+            preparedStrokePainter = cache.getOrBuild(
+              _textPainterKey(layer, innerW,
+                  isStrokePass: true, includeShadow: true),
+              () => _buildTextPainter(
+                layer,
+                innerW,
+                isStrokePass: true,
+                includeShadow: true,
+              ),
+            );
+          }
+        } else {
+          preparedTextPainter = _buildTextPainter(
             layer,
             innerW,
-            isStrokePass: true,
-            includeShadow: true,
+            isStrokePass: false,
+            includeShadow: !hasStroke,
           );
+          if (hasStroke) {
+            preparedStrokePainter = _buildTextPainter(
+              layer,
+              innerW,
+              isStrokePass: true,
+              includeShadow: true,
+            );
+          }
         }
 
         final effectPad = 16.0 +
@@ -1293,17 +1462,23 @@ class _ArtboardPainter extends CustomPainter {
       }
 
       if (needsBlend) {
-        canvas.saveLayer(
-          localBounds,
-          Paint()..blendMode = layer.blendMode,
-        );
+        // Kept (not killed): a non-srcOver blend mode only composites
+        // correctly inside its own layer. It is conditional, and the
+        // pre-composed Picture + versioned shouldRepaint mean it no
+        // longer runs on frames where nothing changed.
+        _blendPaint.color = const Color(0xFF000000);
+        _blendPaint.colorFilter = null;
+        _blendPaint.imageFilter = null;
+        _blendPaint.blendMode = layer.blendMode;
+        canvas.saveLayer(localBounds, _blendPaint);
       }
       if (needsAlpha) {
         final alpha = (layerOpacity * 255).round().clamp(0, 255);
-        canvas.saveLayer(
-          localBounds,
-          Paint()..color = Color.fromARGB(alpha, 255, 255, 255),
-        );
+        _alphaPaint.color = Color.fromARGB(alpha, 255, 255, 255);
+        _alphaPaint.colorFilter = null;
+        _alphaPaint.imageFilter = null;
+        _alphaPaint.blendMode = BlendMode.srcOver;
+        canvas.saveLayer(localBounds, _alphaPaint);
       }
 
       if (layer.type == LayerType.image) {
@@ -1383,19 +1558,19 @@ class _ArtboardPainter extends CustomPainter {
         hasColorGrade ? buildLayerColorFilter(f) : null;
 
     void drawGraded({ColorFilter? extraFilter}) {
-      final p = Paint()..filterQuality = FilterQuality.medium;
       if (extraFilter != null && gradeFilter != null) {
-        canvas.saveLayer(rect, Paint()..colorFilter = extraFilter);
-        p.colorFilter = gradeFilter;
-        canvas.drawImageRect(uiImg, srcRect, dstRect, p);
+        _gradeLayerPaint.color = const Color(0xFF000000);
+        _gradeLayerPaint.imageFilter = null;
+        _gradeLayerPaint.blendMode = BlendMode.srcOver;
+        _gradeLayerPaint.colorFilter = extraFilter;
+        canvas.saveLayer(rect, _gradeLayerPaint);
+        _imagePaint.colorFilter = gradeFilter;
+        canvas.drawImageRect(uiImg, srcRect, dstRect, _imagePaint);
         canvas.restore();
         return;
-      } else if (extraFilter != null) {
-        p.colorFilter = extraFilter;
-      } else if (gradeFilter != null) {
-        p.colorFilter = gradeFilter;
       }
-      canvas.drawImageRect(uiImg, srcRect, dstRect, p);
+      _imagePaint.colorFilter = extraFilter ?? gradeFilter;
+      canvas.drawImageRect(uiImg, srcRect, dstRect, _imagePaint);
     }
 
     // 1. Sharp graded base image
@@ -1407,18 +1582,28 @@ class _ArtboardPainter extends CustomPainter {
       final softGlow = f.guilloche ? 0.0 : f.softGlow.clamp(0.0, 100.0);
       final rosyTint = f.guilloche ? 0.0 : f.rosyTint.clamp(0.0, 100.0);
 
+      // L2 preview quality: during a drag/slider move the blur stack
+      // (up to 4 saveLayers + blurs per image per frame) is skipped and
+      // only the sharp base image paints. The full stack comes back on
+      // the next idle paint (see the pre-composed Picture).
+      final skipBlurStack = previewQuality;
+
       // 2. Portrait Blur V3 (peripheral bokeh with sharp center cutout)
-      if (pBlur > 0.5) {
-        canvas.saveLayer(rect, Paint());
-        canvas.saveLayer(
-          rect,
-          Paint()
-            ..imageFilter = ui.ImageFilter.blur(
-              sigmaX: (pBlur / 100.0) * 12.0,
-              sigmaY: (pBlur / 100.0) * 12.0,
-              tileMode: TileMode.clamp,
-            ),
+      if (!skipBlurStack && pBlur > 0.5) {
+        _plainLayerPaint.color = const Color(0xFF000000);
+        _plainLayerPaint.colorFilter = null;
+        _plainLayerPaint.imageFilter = null;
+        _plainLayerPaint.blendMode = BlendMode.srcOver;
+        canvas.saveLayer(rect, _plainLayerPaint);
+        _blurLayerPaint.color = const Color(0xFF000000);
+        _blurLayerPaint.colorFilter = null;
+        _blurLayerPaint.blendMode = BlendMode.srcOver;
+        _blurLayerPaint.imageFilter = ui.ImageFilter.blur(
+          sigmaX: (pBlur / 100.0) * 12.0,
+          sigmaY: (pBlur / 100.0) * 12.0,
+          tileMode: TileMode.clamp,
         );
+        canvas.saveLayer(rect, _blurLayerPaint);
         drawGraded();
         canvas.restore();
 
@@ -1432,80 +1617,74 @@ class _ArtboardPainter extends CustomPainter {
           ],
           stops: const [0.0, 0.44, 0.94],
         ).createShader(rect);
-        canvas.drawRect(
-          rect,
-          Paint()
-            ..blendMode = ui.BlendMode.dstOut
-            ..shader = maskShader,
-        );
+        _maskPaint.color = const Color(0xFF000000);
+        _maskPaint.colorFilter = null;
+        _maskPaint.imageFilter = null;
+        _maskPaint.blendMode = ui.BlendMode.dstOut;
+        _maskPaint.shader = maskShader;
+        canvas.drawRect(rect, _maskPaint);
+        _maskPaint.shader = null;
         canvas.restore();
       }
 
       // 3. Skin & Freckle Clarity Smoothing
-      if (skinSmooth > 0.5) {
+      if (!skipBlurStack && skinSmooth > 0.5) {
         final alpha = ((skinSmooth / 100.0) * 0.36 * 255).round().clamp(0, 255);
-        canvas.saveLayer(
-          rect,
-          Paint()
-            ..color = Color.fromARGB(alpha, 255, 255, 255)
-            ..imageFilter = ui.ImageFilter.blur(
-              sigmaX: (skinSmooth / 100.0) * 3.8,
-              sigmaY: (skinSmooth / 100.0) * 3.8,
-              tileMode: TileMode.clamp,
-            ),
+        _tintedBlurPaint.color = Color.fromARGB(alpha, 255, 255, 255);
+        _tintedBlurPaint.colorFilter = null;
+        _tintedBlurPaint.blendMode = BlendMode.srcOver;
+        _tintedBlurPaint.imageFilter = ui.ImageFilter.blur(
+          sigmaX: (skinSmooth / 100.0) * 3.8,
+          sigmaY: (skinSmooth / 100.0) * 3.8,
+          tileMode: TileMode.clamp,
         );
+        canvas.saveLayer(rect, _tintedBlurPaint);
         drawGraded();
         canvas.restore();
       }
 
       // 4. Radiant Soft Glow Bloom
-      if (softGlow > 0.5) {
+      if (!skipBlurStack && softGlow > 0.5) {
         final alpha = ((softGlow / 100.0) * 0.32 * 255).round().clamp(0, 255);
-        final plusFilter = ColorFilter.mode(
-          Colors.white.withOpacity(0.24),
-          ui.BlendMode.plus,
+        _tintedBlurPaint.color = Color.fromARGB(alpha, 255, 255, 255);
+        _tintedBlurPaint.colorFilter = null;
+        _tintedBlurPaint.blendMode = BlendMode.srcOver;
+        _tintedBlurPaint.imageFilter = ui.ImageFilter.blur(
+          sigmaX: 3.0 + (softGlow / 100.0) * 9.0,
+          sigmaY: 3.0 + (softGlow / 100.0) * 9.0,
+          tileMode: TileMode.clamp,
         );
-        canvas.saveLayer(
-          rect,
-          Paint()
-            ..color = Color.fromARGB(alpha, 255, 255, 255)
-            ..imageFilter = ui.ImageFilter.blur(
-              sigmaX: 3.0 + (softGlow / 100.0) * 9.0,
-              sigmaY: 3.0 + (softGlow / 100.0) * 9.0,
-              tileMode: TileMode.clamp,
-            ),
-        );
-        drawGraded(extraFilter: plusFilter);
+        canvas.saveLayer(rect, _tintedBlurPaint);
+        drawGraded(extraFilter: _softGlowPlusFilter);
         canvas.restore();
       }
 
       // 5. PinkHaze / Rosy Silk Veil
       if (rosyTint > 0.5) {
-        canvas.drawRect(
-          rect,
-          Paint()
-            ..shader = LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                const Color(0xFFFFB6CE).withOpacity((rosyTint / 100.0) * 0.24),
-                const Color(0xFFFCA5C0).withOpacity((rosyTint / 100.0) * 0.18),
-                const Color(0xFFFED7AA).withOpacity((rosyTint / 100.0) * 0.16),
-              ],
-            ).createShader(rect),
-        );
-        canvas.drawRect(
-          rect,
-          Paint()
-            ..shader = RadialGradient(
-              center: const Alignment(0.0, -0.10),
-              radius: 0.65,
-              colors: [
-                const Color(0xFFF47298).withOpacity((rosyTint / 100.0) * 0.14),
-                Colors.transparent,
-              ],
-            ).createShader(rect),
-        );
+        _rosyPaint.color = const Color(0xFF000000);
+        _rosyPaint.colorFilter = null;
+        _rosyPaint.imageFilter = null;
+        _rosyPaint.blendMode = BlendMode.srcOver;
+        _rosyPaint.shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            const Color(0xFFFFB6CE).withOpacity((rosyTint / 100.0) * 0.24),
+            const Color(0xFFFCA5C0).withOpacity((rosyTint / 100.0) * 0.18),
+            const Color(0xFFFED7AA).withOpacity((rosyTint / 100.0) * 0.16),
+          ],
+        ).createShader(rect);
+        canvas.drawRect(rect, _rosyPaint);
+        _rosyPaint.shader = RadialGradient(
+          center: const Alignment(0.0, -0.10),
+          radius: 0.65,
+          colors: [
+            const Color(0xFFF47298).withOpacity((rosyTint / 100.0) * 0.14),
+            Colors.transparent,
+          ],
+        ).createShader(rect);
+        canvas.drawRect(rect, _rosyPaint);
+        _rosyPaint.shader = null;
       }
     }
 
@@ -1578,12 +1757,16 @@ class _ArtboardPainter extends CustomPainter {
     final top = -layer.height / 2.0;
     if (layer.textBgColor.alpha > 0) {
       final bgR = layer.borderRadius > 0 ? layer.borderRadius : 12.0;
+      _textBgPaint.color = layer.textBgColor;
+      _textBgPaint.colorFilter = null;
+      _textBgPaint.imageFilter = null;
+      _textBgPaint.blendMode = BlendMode.srcOver;
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTWH(left, top, layer.width, layer.height),
           Radius.circular(bgR),
         ),
-        Paint()..color = layer.textBgColor,
+        _textBgPaint,
       );
     }
     final offset = Offset(left + padX, top + padY);
@@ -1596,18 +1779,162 @@ class _ArtboardPainter extends CustomPainter {
   void _paintShapeLayer(Canvas canvas, DesignLayer layer) {
     canvas.save();
     canvas.translate(-layer.width / 2.0, -layer.height / 2.0);
-    _ShapeLayerPainter(
-      shapeKind: layer.shapeKind,
-      fillColor: layer.textColor,
-      strokeColor: layer.shapeStrokeColor,
-      strokeWidth: layer.shapeStrokeWidth,
-      borderRadius: layer.borderRadius,
-    ).paint(canvas, Size(layer.width, layer.height));
+    final w = math.max(2.0, layer.width);
+    final h = math.max(2.0, layer.height);
+    _buildShapePath(_shapePath, layer.shapeKind, w, h, layer.borderRadius);
+    if (layer.textColor.alpha > 0) {
+      _shapeFillPaint.color = layer.textColor;
+      _shapeFillPaint.colorFilter = null;
+      _shapeFillPaint.imageFilter = null;
+      _shapeFillPaint.blendMode = BlendMode.srcOver;
+      canvas.drawPath(_shapePath, _shapeFillPaint);
+    }
+    if (layer.shapeStrokeWidth > 0 && layer.shapeStrokeColor.alpha > 0) {
+      _shapeStrokePaint.color = layer.shapeStrokeColor;
+      _shapeStrokePaint.colorFilter = null;
+      _shapeStrokePaint.imageFilter = null;
+      _shapeStrokePaint.blendMode = BlendMode.srcOver;
+      _shapeStrokePaint.strokeWidth = layer.shapeStrokeWidth;
+      canvas.drawPath(_shapePath, _shapeStrokePaint);
+    }
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _ArtboardPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _ArtboardPainter oldDelegate) =>
+      oldDelegate.layersVersion != layersVersion ||
+      oldDelegate.previewQuality != previewQuality ||
+      oldDelegate.forceTransparentBackground != forceTransparentBackground;
+}
+
+/// Builds the outline of a shape layer into [path] (reset first).
+/// Same geometry as the old _ShapeLayerPainter, but reusing one Path
+/// instead of allocating one per shape per frame.
+void _buildShapePath(
+    Path path, String shapeKind, double w, double h, double borderRadius) {
+  path.reset();
+  if (shapeKind == 'circle') {
+    path.addOval(Rect.fromLTWH(0, 0, w, h));
+  } else if (shapeKind == 'arrow') {
+    final headW = math.min(w * 0.44, h * 0.85);
+    final sx = w - headW;
+    path
+      ..moveTo(0, h * 0.28)
+      ..lineTo(sx, h * 0.28)
+      ..lineTo(sx, 0)
+      ..lineTo(w, h / 2)
+      ..lineTo(sx, h)
+      ..lineTo(sx, h * 0.72)
+      ..lineTo(0, h * 0.72)
+      ..close();
+  } else if (shapeKind == 'double_arrow') {
+    final headW = math.min(w * 0.3, h * 0.65);
+    final lx = headW;
+    final rx = w - headW;
+    path
+      ..moveTo(0, h / 2)
+      ..lineTo(lx, 0)
+      ..lineTo(lx, h * 0.30)
+      ..lineTo(rx, h * 0.30)
+      ..lineTo(rx, 0)
+      ..lineTo(w, h / 2)
+      ..lineTo(rx, h)
+      ..lineTo(rx, h * 0.70)
+      ..lineTo(lx, h * 0.70)
+      ..lineTo(lx, h)
+      ..close();
+  } else if (shapeKind == 'triangle') {
+    path
+      ..moveTo(w / 2, 0)
+      ..lineTo(w, h)
+      ..lineTo(0, h)
+      ..close();
+  } else if (shapeKind == 'star') {
+    final cx = w / 2;
+    final cy = h / 2;
+    final ox = w / 2;
+    final oy = h / 2;
+    final ix = ox * 0.42;
+    final iy = oy * 0.42;
+    for (int i = 0; i < 10; i++) {
+      final a = -math.pi / 2 + (i * math.pi) / 5;
+      final rx = i.isEven ? ox : ix;
+      final ry = i.isEven ? oy : iy;
+      final px = cx + math.cos(a) * rx;
+      final py = cy + math.sin(a) * ry;
+      if (i == 0) {
+        path.moveTo(px, py);
+      } else {
+        path.lineTo(px, py);
+      }
+    }
+    path.close();
+  } else if (shapeKind == 'line') {
+    final r =
+        math.min(h / 2, math.max(4.0, borderRadius > 0 ? borderRadius : h / 2));
+    path.addRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, h), Radius.circular(r)));
+  } else if (shapeKind == 'rounded') {
+    final r = math.max(24.0, borderRadius);
+    path.addRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, h), Radius.circular(r)));
+  } else {
+    path.addRRect(RRect.fromRectAndRadius(
+        Rect.fromLTWH(0, 0, w, h), Radius.circular(borderRadius)));
+  }
+}
+
+/// L2: cache key for a laid-out TextPainter — every field
+/// [_ArtboardPainter._buildTextPainter] reads, plus the stroke pass,
+/// the shadow flag and the layout width. Two entries that share a key
+/// paint identically.
+String _textPainterKey(
+  DesignLayer layer,
+  double innerW, {
+  required bool isStrokePass,
+  required bool includeShadow,
+}) {
+  return '${layer.id}|${isStrokePass ? 's' : 'f'}|'
+      '${includeShadow ? 'h' : 'n'}|$innerW|${layer.text}|'
+      '${layer.fontFamily}|${layer.fontSize}|${layer.fontWeight}|'
+      '${layer.lineHeight}|${layer.textColor.value}|'
+      '${layer.textAlign?.index}|${layer.isRtl}|'
+      '${layer.textBgColor.value}|${layer.letterSpacing}|'
+      '${layer.textStrokeColor.value}|${layer.textStrokeWidth}|'
+      '${layer.textShadowColor.value}|${layer.textShadowBlur}|'
+      '${layer.textShadowOffsetX}|${layer.textShadowOffsetY}';
+}
+
+/// L2: bounded cache of laid-out TextPainters. layout() (shaping +
+/// measuring, including expensive Nastaliq shaping) is the expensive
+/// part; paint() is cheap. A layer whose text/style/size did not change
+/// reuses its painter across frames. Oldest entry is evicted past 64.
+class _TextPainterCache {
+  static const int _maxEntries = 64;
+  final Map<String, TextPainter> _entries = {};
+
+  TextPainter getOrBuild(String key, TextPainter Function() build) {
+    final hit = _entries.remove(key);
+    if (hit != null) {
+      // Re-insert: marks it most-recently used.
+      _entries[key] = hit;
+      return hit;
+    }
+    final built = build();
+    _entries[key] = built;
+    while (_entries.length > _maxEntries) {
+      final evicted = _entries.remove(_entries.keys.first);
+      evicted?.dispose();
+    }
+    return built;
+  }
+
+  void dispose() {
+    for (final tp in _entries.values) {
+      tp.dispose();
+    }
+    _entries.clear();
+  }
 }
 
 class _StudioStageDotGridPainter extends CustomPainter {
@@ -1702,122 +2029,6 @@ class _MarginGuidesPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _MarginGuidesPainter oldDelegate) =>
       oldDelegate.invScale != invScale;
-}
-
-class _ShapeLayerPainter extends CustomPainter {
-  final String shapeKind;
-  final Color fillColor;
-  final Color strokeColor;
-  final double strokeWidth;
-  final double borderRadius;
-
-  const _ShapeLayerPainter({
-    required this.shapeKind,
-    required this.fillColor,
-    required this.strokeColor,
-    required this.strokeWidth,
-    required this.borderRadius,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = math.max(2.0, size.width);
-    final h = math.max(2.0, size.height);
-    final path = Path();
-
-    if (shapeKind == 'circle') {
-      path.addOval(Rect.fromLTWH(0, 0, w, h));
-    } else if (shapeKind == 'arrow') {
-      final headW = math.min(w * 0.44, h * 0.85);
-      final sx = w - headW;
-      path
-        ..moveTo(0, h * 0.28)
-        ..lineTo(sx, h * 0.28)
-        ..lineTo(sx, 0)
-        ..lineTo(w, h / 2)
-        ..lineTo(sx, h)
-        ..lineTo(sx, h * 0.72)
-        ..lineTo(0, h * 0.72)
-        ..close();
-    } else if (shapeKind == 'double_arrow') {
-      final headW = math.min(w * 0.3, h * 0.65);
-      final lx = headW;
-      final rx = w - headW;
-      path
-        ..moveTo(0, h / 2)
-        ..lineTo(lx, 0)
-        ..lineTo(lx, h * 0.30)
-        ..lineTo(rx, h * 0.30)
-        ..lineTo(rx, 0)
-        ..lineTo(w, h / 2)
-        ..lineTo(rx, h)
-        ..lineTo(rx, h * 0.70)
-        ..lineTo(lx, h * 0.70)
-        ..lineTo(lx, h)
-        ..close();
-    } else if (shapeKind == 'triangle') {
-      path
-        ..moveTo(w / 2, 0)
-        ..lineTo(w, h)
-        ..lineTo(0, h)
-        ..close();
-    } else if (shapeKind == 'star') {
-      final cx = w / 2;
-      final cy = h / 2;
-      final ox = w / 2;
-      final oy = h / 2;
-      final ix = ox * 0.42;
-      final iy = oy * 0.42;
-      for (int i = 0; i < 10; i++) {
-        final a = -math.pi / 2 + (i * math.pi) / 5;
-        final rx = i.isEven ? ox : ix;
-        final ry = i.isEven ? oy : iy;
-        final px = cx + math.cos(a) * rx;
-        final py = cy + math.sin(a) * ry;
-        if (i == 0) {
-          path.moveTo(px, py);
-        } else {
-          path.lineTo(px, py);
-        }
-      }
-      path.close();
-    } else if (shapeKind == 'line') {
-      final r = math.min(
-          h / 2, math.max(4.0, borderRadius > 0 ? borderRadius : h / 2));
-      path.addRRect(RRect.fromRectAndRadius(
-          Rect.fromLTWH(0, 0, w, h), Radius.circular(r)));
-    } else if (shapeKind == 'rounded') {
-      final r = math.max(24.0, borderRadius);
-      path.addRRect(RRect.fromRectAndRadius(
-          Rect.fromLTWH(0, 0, w, h), Radius.circular(r)));
-    } else {
-      path.addRRect(RRect.fromRectAndRadius(
-          Rect.fromLTWH(0, 0, w, h), Radius.circular(borderRadius)));
-    }
-
-    if (fillColor.alpha > 0) {
-      final fillPaint = Paint()
-        ..color = fillColor
-        ..style = PaintingStyle.fill;
-      canvas.drawPath(path, fillPaint);
-    }
-    if (strokeWidth > 0 && strokeColor.alpha > 0) {
-      final strokePaint = Paint()
-        ..color = strokeColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth
-        ..strokeJoin = StrokeJoin.round;
-      canvas.drawPath(path, strokePaint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _ShapeLayerPainter oldDelegate) =>
-      oldDelegate.shapeKind != shapeKind ||
-      oldDelegate.fillColor != fillColor ||
-      oldDelegate.strokeColor != strokeColor ||
-      oldDelegate.strokeWidth != strokeWidth ||
-      oldDelegate.borderRadius != borderRadius;
 }
 
 /// The effective image source for a layer, in the same priority order as
@@ -1919,30 +2130,84 @@ Future<Uint8List?> renderPageThumbnailBytes(
   }
 }
 
+/// L4: PNG encode worker — runs in an isolate via compute(). The main
+/// isolate hands over raw RGBA bytes as a TransferableTypedData (no copy
+/// for multi-MB buffers); the pure-Dart `image` package encodes the PNG.
+/// Nothing from dart:ui crosses the isolate boundary.
+class _PngEncodeRequest {
+  const _PngEncodeRequest(this.data, this.width, this.height);
+  final TransferableTypedData data;
+  final int width;
+  final int height;
+}
+
+Uint8List _encodePngIsolate(_PngEncodeRequest request) {
+  final image = img.Image.fromBytes(
+    width: request.width,
+    height: request.height,
+    bytes: request.data.materialize(),
+    numChannels: 4,
+  );
+  return Uint8List.fromList(img.encodePng(image));
+}
+
+/// Renders [page] to PNG bytes.
+///
+/// L4 (hybrid export): the output size is worked out FIRST so every layer
+/// image decodes at (at most) the size it is actually drawn at — never
+/// full-res. The raster (PictureRecorder → toImage) is the only step that
+/// must run on the main isolate; the PNG encode runs in an isolate via
+/// compute() so a big export no longer blocks the UI.
 Future<Uint8List?> renderPagePngBytes(
   DocumentPage page, {
   double pixelRatio = 1.0,
   bool forceTransparentBackground = false,
   int? maxLongestSide,
 }) async {
+  final safeW = math.max(1.0, page.width);
+  final safeH = math.max(1.0, page.height);
+  var targetW = safeW * pixelRatio;
+  var targetH = safeH * pixelRatio;
+  if (maxLongestSide != null && maxLongestSide > 0) {
+    final longest = math.max(targetW, targetH);
+    if (longest > maxLongestSide) {
+      final factor = maxLongestSide / longest;
+      targetW *= factor;
+      targetH *= factor;
+    }
+  }
+  final int outW = math.max(1, targetW.round());
+  final int outH = math.max(1, targetH.round());
+  final scaleX = outW / safeW;
+  final scaleY = outH / safeH;
+
   final uniqueImages = <ui.Image>[];
   final pathCache = <String, ui.Image>{};
   final decodedImages = <String, ui.Image>{};
   try {
     for (final layer in page.layers) {
       if (!layer.visible || layer.type != LayerType.image) continue;
+      // Decode at the layer's drawn pixel size (clamped to the output).
+      // A 48 MP source drawn at 1080 px decodes at ~1080 px, not 8000.
+      final drawW = (layer.width * scaleX).ceil().clamp(1, outW);
+      final drawH = (layer.height * scaleY).ceil().clamp(1, outH);
       final src = _effectiveLayerImageSource(layer);
       if (src.bytes != null) {
         final bytes = src.bytes!;
         if (bytes.isEmpty) continue;
-        final codec = await ui.instantiateImageCodec(bytes);
+        final codec = await ui.instantiateImageCodec(
+          bytes,
+          targetWidth: drawW,
+          targetHeight: drawH,
+        );
         final frame = await codec.getNextFrame();
         codec.dispose();
         uniqueImages.add(frame.image);
         decodedImages[layer.id] = frame.image;
       } else if (src.filePath != null && src.filePath!.isNotEmpty) {
         final path = src.filePath!;
-        final cached = pathCache[path];
+        final cacheKey = '$path|${drawW}x$drawH';
+        final cached = pathCache[cacheKey];
         if (cached != null) {
           decodedImages[layer.id] = cached;
         } else {
@@ -1950,32 +2215,19 @@ Future<Uint8List?> renderPagePngBytes(
           if (!await f.exists()) continue;
           final bytes = await f.readAsBytes();
           if (bytes.isEmpty) continue;
-          final codec = await ui.instantiateImageCodec(bytes);
+          final codec = await ui.instantiateImageCodec(
+            bytes,
+            targetWidth: drawW,
+            targetHeight: drawH,
+          );
           final frame = await codec.getNextFrame();
           codec.dispose();
           uniqueImages.add(frame.image);
-          pathCache[path] = frame.image;
+          pathCache[cacheKey] = frame.image;
           decodedImages[layer.id] = frame.image;
         }
       }
     }
-
-    final safeW = math.max(1.0, page.width);
-    final safeH = math.max(1.0, page.height);
-    var targetW = safeW * pixelRatio;
-    var targetH = safeH * pixelRatio;
-    if (maxLongestSide != null && maxLongestSide > 0) {
-      final longest = math.max(targetW, targetH);
-      if (longest > maxLongestSide) {
-        final factor = maxLongestSide / longest;
-        targetW *= factor;
-        targetH *= factor;
-      }
-    }
-    final int outW = math.max(1, targetW.round());
-    final int outH = math.max(1, targetH.round());
-    final scaleX = outW / safeW;
-    final scaleY = outH / safeH;
 
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(
@@ -1993,10 +2245,19 @@ Future<Uint8List?> renderPagePngBytes(
 
     final picture = recorder.endRecording();
     final imgOut = await picture.toImage(outW, outH);
-    final bd = await imgOut.toByteData(format: ui.ImageByteFormat.png);
+    final rgba = await imgOut.toByteData(format: ui.ImageByteFormat.rawRgba);
     imgOut.dispose();
     picture.dispose();
-    return bd?.buffer.asUint8List();
+    if (rgba == null) return null;
+    final transferable = TransferableTypedData.fromList(
+      <Uint8List>[
+        rgba.buffer.asUint8List(rgba.offsetInBytes, rgba.lengthInBytes)
+      ],
+    );
+    return await compute(
+      _encodePngIsolate,
+      _PngEncodeRequest(transferable, outW, outH),
+    );
   } catch (_) {
     return null;
   } finally {

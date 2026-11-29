@@ -41,10 +41,12 @@ class QalamixHomeScreen extends StatelessWidget {
     required this.onOpenDocsTools,
     required this.onFontPicker,
     required this.onNotificationsTap,
+    this.onOpenPaperMaker,
     this.onShopPhoto,
     this.onEidPost,
     this.onStatusPost,
     this.formatRelativeDay,
+    this.projectsLoading = false,
     this.onLearnTap,
     this.onSeeSample,
     this.onRenameProject,
@@ -55,6 +57,12 @@ class QalamixHomeScreen extends StatelessWidget {
 
   final List<DesignProject> projects;
   final Uint8List? Function(DesignProject) thumbnailFor;
+
+  /// Phase E (§7.4 skeleton): while the studio's first async project
+  /// load is still running, Home shows skeleton cards in the Recent
+  /// Projects grid instead of the empty state (cold start used to flash
+  /// "no projects" before the real list popped in).
+  final bool projectsLoading;
   final VoidCallback onCreate;
   final VoidCallback onRemoveBackground;
   final VoidCallback onEnhance;
@@ -63,6 +71,9 @@ class QalamixHomeScreen extends StatelessWidget {
   final ValueChanged<DesignProject> onOpenProject;
   final VoidCallback onSeeAllProjects;
   final VoidCallback onOpenDocsTools;
+
+  /// Opens Paper Maker (My Papers). Null falls back to [onOpenDocsTools].
+  final VoidCallback? onOpenPaperMaker;
 
   final VoidCallback onFontPicker;
   final VoidCallback onNotificationsTap;
@@ -163,7 +174,47 @@ class QalamixHomeScreen extends StatelessWidget {
             onSeeAll: onSeeAllProjects,
           ),
           const SizedBox(height: 8),
-          if (recent.isEmpty)
+          if (projectsLoading)
+            // Phase E (§7.4): skeleton cards in the exact grid the real
+            // projects will use (2 columns, aspect 0.92) — same size as
+            // the final cards, so nothing shifts when they arrive.
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 0.92,
+              ),
+              itemCount: 4,
+              itemBuilder: (context, index) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Expanded(
+                      child: QalamixSkeleton(
+                        width: double.infinity,
+                        borderRadius: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    QalamixSkeleton(
+                      width: 110 - index * 12.0,
+                      height: 12,
+                      borderRadius: 999,
+                    ),
+                    const SizedBox(height: 6),
+                    const QalamixSkeleton(
+                      width: 70,
+                      height: 10,
+                      borderRadius: 999,
+                    ),
+                  ],
+                );
+              },
+            )
+          else if (recent.isEmpty)
             HomeGhostEmptyState(
               onSeeSample: onSeeSample ?? onCreate,
             )
@@ -180,15 +231,17 @@ class QalamixHomeScreen extends StatelessWidget {
               itemCount: recent.length,
               itemBuilder: (context, index) {
                 final proj = recent[index];
-                return RecentProjectCardV3(
-                  thumbnailBytes: thumbnailFor(proj),
-                  name: proj.name,
-                  relativeDate: _relativeDay(proj.updatedAt),
-                  onOpen: () => onOpenProject(proj),
-                  onRename: () => onRenameProject?.call(proj),
-                  onDuplicate: () => onDuplicateProject?.call(proj),
-                  onExport: () => onExportProject?.call(proj),
-                  onDelete: () => onDeleteProject?.call(proj),
+                return SpringScale(
+                  child: RecentProjectCardV3(
+                    thumbnailBytes: thumbnailFor(proj),
+                    name: proj.name,
+                    relativeDate: _relativeDay(proj.updatedAt),
+                    onOpen: () => onOpenProject(proj),
+                    onRename: () => onRenameProject?.call(proj),
+                    onDuplicate: () => onDuplicateProject?.call(proj),
+                    onExport: () => onExportProject?.call(proj),
+                    onDelete: () => onDeleteProject?.call(proj),
+                  ),
                 );
               },
             ),
@@ -196,7 +249,7 @@ class QalamixHomeScreen extends StatelessWidget {
             const SizedBox(height: 14),
             LearnStrip(onLearnTap: onLearnTap!),
           ],
-          if (projects.length < 2) ...[
+          if (!projectsLoading && projects.length < 2) ...[
             const SizedBox(height: 10),
             TemplateTeaserCard(
               projectCount: projects.length,
@@ -204,6 +257,9 @@ class QalamixHomeScreen extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 24),
+          // Phase E (plan H4): the Home "Docs Tools" card is gone —
+          // Docs has one entry, More nav, only. Paper Maker keeps its
+          // own Home card below.
           Material(
             color: colorScheme.surface,
             shape: RoundedRectangleBorder(
@@ -212,7 +268,7 @@ class QalamixHomeScreen extends StatelessWidget {
             ),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
-              onTap: onOpenDocsTools,
+              onTap: onOpenPaperMaker ?? onOpenDocsTools,
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Row(
@@ -222,7 +278,7 @@ class QalamixHomeScreen extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Docs Tools',
+                            'Make Exam Paper',
                             style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w600,
@@ -231,7 +287,7 @@ class QalamixHomeScreen extends StatelessWidget {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Fill, Sign & Seal, Scanner',
+                            'MCQ, Short & Long questions — A4 PDF',
                             style: TextStyle(
                               fontSize: 12,
                               color: colorScheme.onSurfaceVariant,
@@ -255,9 +311,12 @@ class QalamixHomeScreen extends StatelessWidget {
     );
   }
 
-  /// Mockup app top bar: "Q Qalamix" left; bell (36px circle) + avatar
-  /// "H" (34px circle, amber gradient) right. No theme pill, no ⋮ menu —
-  /// theme switching lives in More > App > Theme.
+  /// Mockup app top bar: "Q Qalamix" left; bell + avatar "H" right.
+  /// Phase E: the bell keeps its 36px visual circle but gets a 48px
+  /// hit area; the avatar is decorative only (no tap — it used to open
+  /// Docs Tools, a mislabelled affordance; Docs has one entry, More
+  /// nav, only). No theme pill, no ⋮ menu — theme switching lives in
+  /// More > App > Theme.
   Widget _buildTopBar(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return Row(
@@ -267,7 +326,7 @@ class QalamixHomeScreen extends StatelessWidget {
           height: 34,
           decoration: BoxDecoration(
             color: _amber,
-            borderRadius: BorderRadius.circular(11),
+            borderRadius: BorderRadius.circular(12),
           ),
           alignment: Alignment.center,
           child: const Text(
@@ -292,46 +351,21 @@ class QalamixHomeScreen extends StatelessWidget {
         const Spacer(),
         InkWell(
           onTap: onNotificationsTap,
-          borderRadius: BorderRadius.circular(18),
-          child: Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: const Color(0xFF78716C).withOpacity(0.12),
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: Icon(
-              Icons.notifications_outlined,
-              size: 18,
-              color: colorScheme.onSurface,
+          borderRadius: BorderRadius.circular(24),
+          child: SizedBox(
+            width: 48,
+            height: 48,
+            child: Center(
+              child: _BellCircle(iconColor: colorScheme.onSurface),
             ),
           ),
         ),
         const SizedBox(width: 8),
-        InkWell(
-          onTap: onOpenDocsTools,
-          borderRadius: BorderRadius.circular(17),
-          child: Container(
-            width: 34,
-            height: 34,
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFFF59E0B), Color(0xFF92400E)],
-              ),
-            ),
-            alignment: Alignment.center,
-            child: const Text(
-              'H',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w800,
-                color: Colors.white,
-              ),
-            ),
+        const SizedBox(
+          width: 48,
+          height: 48,
+          child: Center(
+            child: _AvatarCircle(),
           ),
         ),
       ],
@@ -346,13 +380,13 @@ class QalamixHomeScreen extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: onOpenTemplates,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         child: Container(
           height: 42,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
             color: isDark ? const Color(0xFF1C1917) : Colors.white,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: isDark ? const Color(0xFF44403C) : const Color(0xFFFDE68A),
             ),
@@ -362,7 +396,8 @@ class QalamixHomeScreen extends StatelessWidget {
               Icon(
                 Icons.search_rounded,
                 size: 16,
-                color: isDark ? const Color(0xFFA8A29E) : const Color(0xFF78716C),
+                color:
+                    isDark ? const Color(0xFFA8A29E) : const Color(0xFF78716C),
               ),
               const SizedBox(width: 8),
               Text(
@@ -370,8 +405,9 @@ class QalamixHomeScreen extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w500,
-                  color:
-                      isDark ? const Color(0xFFA8A29E) : const Color(0xFF78716C),
+                  color: isDark
+                      ? const Color(0xFFA8A29E)
+                      : const Color(0xFF78716C),
                 ),
               ),
             ],
@@ -445,44 +481,60 @@ class QalamixHomeScreen extends StatelessWidget {
   Widget _buildBentoGrid(BuildContext context) {
     return Column(
       children: [
-        SpringScale(child: _HeroTile(onTap: onRemoveBackground)),
+        QalamixStaggeredEntrance(
+          index: 0,
+          child: SpringScale(child: _HeroTile(onTap: onRemoveBackground)),
+        ),
         const SizedBox(height: 10),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: SpringScale(
-                child: _BentoTile(
-                  glyph: '✨',
-                  title: 'AI Enhance',
-                  subtitle: 'Sharpen your photos',
-                  tinted: true,
-                  onTap: onEnhance,
+              child: QalamixStaggeredEntrance(
+                index: 1,
+                child: SpringScale(
+                  child: _BentoTile(
+                    glyph: '✨',
+                    title: 'AI Enhance',
+                    subtitle: 'Sharpen your photos',
+                    tinted: true,
+                    onTap: onEnhance,
+                  ),
                 ),
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: SpringScale(
-                child: _BentoTile(
-                  glyph: '＋',
-                  title: 'New Project',
-                  subtitle: 'Start from a blank canvas',
-                  onTap: onCreate,
+              child: QalamixStaggeredEntrance(
+                index: 2,
+                child: SpringScale(
+                  child: _BentoTile(
+                    glyph: '＋',
+                    title: 'New Project',
+                    subtitle: 'Start from a blank canvas',
+                    onTap: onCreate,
+                  ),
                 ),
               ),
             ),
           ],
         ),
         const SizedBox(height: 10),
-        SpringScale(child: _ReadyTemplatesTile(onTap: onOpenTemplates)),
+        QalamixStaggeredEntrance(
+          index: 3,
+          child:
+              SpringScale(child: _ReadyTemplatesTile(onTap: onOpenTemplates)),
+        ),
         const SizedBox(height: 10),
-        SpringScale(
-          child: _BentoTile(
-            glyph: 'Ｔ',
-            title: 'Urdu Fonts',
-            subtitle: 'Nastaliq + 40 fonts',
-            onTap: onFontPicker,
+        QalamixStaggeredEntrance(
+          index: 4,
+          child: SpringScale(
+            child: _BentoTile(
+              glyph: 'Ｔ',
+              title: 'Urdu Fonts',
+              subtitle: 'Nastaliq + 40 fonts',
+              onTap: onFontPicker,
+            ),
           ),
         ),
       ],
@@ -510,7 +562,7 @@ class QalamixHomeScreen extends StatelessWidget {
         if (onSeeAll != null)
           InkWell(
             onTap: onSeeAll,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(8),
             child: const Padding(
               padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
               child: Text(
@@ -526,7 +578,6 @@ class QalamixHomeScreen extends StatelessWidget {
       ],
     );
   }
-
 }
 
 /// Mockup hero tile: wide, 135deg amber→orange gradient, white text,
@@ -541,7 +592,7 @@ class _HeroTile extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       clipBehavior: Clip.antiAlias,
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(20),
       child: InkWell(
         onTap: onTap,
         child: Container(
@@ -559,8 +610,7 @@ class _HeroTile extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(999),
@@ -580,7 +630,7 @@ class _HeroTile extends StatelessWidget {
                 height: 32,
                 decoration: BoxDecoration(
                   color: Colors.white.withOpacity(0.22),
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 alignment: Alignment.center,
                 child: const Text(
@@ -637,7 +687,7 @@ class _JobCard extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       clipBehavior: Clip.antiAlias,
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(20),
       child: InkWell(
         onTap: onTap,
         child: Container(
@@ -645,11 +695,9 @@ class _JobCard extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: isDark ? const Color(0xFF292524) : const Color(0xFFFEF3C7),
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(20),
             border: Border.all(
-              color: isDark
-                  ? const Color(0xFF44403C)
-                  : const Color(0xFFFDE68A),
+              color: isDark ? const Color(0xFF44403C) : const Color(0xFFFDE68A),
             ),
           ),
           child: Column(
@@ -721,7 +769,7 @@ class _BentoTile extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       clipBehavior: Clip.antiAlias,
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(20),
       child: InkWell(
         onTap: onTap,
         child: Container(
@@ -729,7 +777,7 @@ class _BentoTile extends StatelessWidget {
           padding: const EdgeInsets.all(13),
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(20),
             border: tinted
                 ? null
                 : Border.all(
@@ -799,17 +847,16 @@ class _ReadyTemplatesTile extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       clipBehavior: Clip.antiAlias,
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(20),
       child: InkWell(
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.all(13),
           decoration: BoxDecoration(
             color: isDark ? const Color(0xFF1C1917) : Colors.white,
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(20),
             border: Border.all(
-              color:
-                  isDark ? const Color(0xFF292524) : const Color(0xFFFDE68A),
+              color: isDark ? const Color(0xFF292524) : const Color(0xFFFDE68A),
             ),
           ),
           child: Column(
@@ -884,6 +931,65 @@ class _ColourBar extends StatelessWidget {
         decoration: BoxDecoration(
           color: color,
           borderRadius: BorderRadius.circular(8),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bell visual: 36px circle. The 48px hit area lives in [_buildTopBar];
+/// this widget is only the look.
+class _BellCircle extends StatelessWidget {
+  const _BellCircle({required this.iconColor});
+
+  final Color iconColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(
+        color: const Color(0xFF78716C).withOpacity(0.12),
+        shape: BoxShape.circle,
+      ),
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.notifications_outlined,
+        size: 18,
+        color: iconColor,
+      ),
+    );
+  }
+}
+
+/// Avatar visual: 34px amber-gradient "H" circle. Decorative only —
+/// it has no tap target (Phase E: the old Docs Tools tap was a
+/// mislabelled affordance). The 48px box in [_buildTopBar] only
+/// centres it next to the bell.
+class _AvatarCircle extends StatelessWidget {
+  const _AvatarCircle();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 34,
+      height: 34,
+      decoration: const BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFF59E0B), Color(0xFF92400E)],
+        ),
+      ),
+      alignment: Alignment.center,
+      child: const Text(
+        'H',
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w800,
+          color: Colors.white,
         ),
       ),
     );

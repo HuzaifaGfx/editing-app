@@ -312,7 +312,7 @@ class _RomanUrduTextPanelState extends State<RomanUrduTextPanel> {
                     ? 'اردو میں لکھیں'
                     : 'Type here',
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(12),
             ),
           ),
         ),

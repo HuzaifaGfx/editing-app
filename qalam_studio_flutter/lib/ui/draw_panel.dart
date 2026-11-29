@@ -190,9 +190,9 @@ class _DrawPanelState extends State<DrawPanel> {
               onPressed: _strokes.isEmpty && _currentPoints.isEmpty
                   ? null
                   : () => setState(() {
-                      _strokes.clear();
-                      _currentPoints = [];
-                    }),
+                        _strokes.clear();
+                        _currentPoints = [];
+                      }),
               child: const Text(
                 'Clear',
                 style: TextStyle(
@@ -224,7 +224,10 @@ class _DrawPanelState extends State<DrawPanel> {
                   fit: StackFit.expand,
                   children: [
                     if (widget.imageBytes != null)
-                      Image.memory(widget.imageBytes!, fit: BoxFit.cover),
+                      Image.memory(widget.imageBytes!,
+                          fit: BoxFit.cover,
+                          cacheWidth: 1080,
+                          cacheHeight: 1440),
                     GestureDetector(
                       onPanStart: (details) {
                         setState(() {
@@ -359,8 +362,8 @@ class _DrawPanelState extends State<DrawPanel> {
           children: [
             Expanded(
               child: OutlinedButton(
-                onPressed: widget.onClose ??
-                    () => Navigator.of(context).maybePop(),
+                onPressed:
+                    widget.onClose ?? () => Navigator.of(context).maybePop(),
                 child: const Text(
                   'Cancel',
                   style: TextStyle(

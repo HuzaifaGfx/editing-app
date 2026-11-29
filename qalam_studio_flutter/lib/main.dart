@@ -5,7 +5,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'ui/studio_screen.dart';
 
-final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier<ThemeMode>(ThemeMode.light);
+final ValueNotifier<ThemeMode> appThemeMode =
+    ValueNotifier<ThemeMode>(ThemeMode.light);
 
 // Grade 1: true-black dark variant (pure #000000 scaffold) alongside the
 // regular dark theme. Persisted separately so it survives restarts.
@@ -32,6 +33,11 @@ Future<void> saveAppThemeMode(ThemeMode mode) async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // L3: bound the image cache below Flutter's defaults (1000 images /
+  // 100 MB) for 2 GB phones. Full-res photos are downscaled at pick /
+  // import instead — the limit is never raised to "fix" them.
+  PaintingBinding.instance.imageCache.maximumSize = 200;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 64 * 1024 * 1024;
   try {
     final docsDir = await getApplicationDocumentsDirectory();
     final file = File(p.join(docsDir.path, 'qalamix_theme_mode.txt'));
@@ -58,8 +64,10 @@ Future<void> main() async {
   SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: isDarkStart ? Brightness.light : Brightness.dark,
-    systemNavigationBarColor: isDarkStart ? const Color(0xFF1C1917) : Colors.white,
-    systemNavigationBarIconBrightness: isDarkStart ? Brightness.light : Brightness.dark,
+    systemNavigationBarColor:
+        isDarkStart ? const Color(0xFF1C1917) : Colors.white,
+    systemNavigationBarIconBrightness:
+        isDarkStart ? Brightness.light : Brightness.dark,
   ));
   runApp(const QalamixApp());
 }
@@ -238,7 +246,8 @@ class QalamixApp extends StatelessWidget {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: const Color(0xFF1C1917),
-        contentTextStyle: const TextStyle(color: Color(0xFFFAFAF9), fontSize: 13),
+        contentTextStyle:
+            const TextStyle(color: Color(0xFFFAFAF9), fontSize: 13),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );

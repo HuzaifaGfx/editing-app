@@ -89,7 +89,7 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
       context: context,
       backgroundColor: Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (context) => const PaywallExitSheet(),
     );
@@ -318,11 +318,11 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
                 const SizedBox(height: 10),
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
                     color: _amber.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(12),
                   ),
                   child: const Text(
                     'Pro payments open with the Play Store launch — '
@@ -371,11 +371,11 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
               const SizedBox(height: 14),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 12, vertical: 10),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 decoration: BoxDecoration(
                   color: _amber.withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: const Text(
                   'Compare: CapCut Pro Rs 5,600/mo — Qalamix sirf Rs 299/mo',
@@ -405,13 +405,11 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 6),
-              _featureRow(Icons.remove_circle_outline_rounded,
-                  'Background remover',
+              _featureRow(
+                  Icons.remove_circle_outline_rounded, 'Background remover',
                   free: true),
-              _featureRow(Icons.auto_fix_high_outlined, 'Enhance',
-                  free: true),
-              _featureRow(Icons.grid_view_outlined,
-                  'Basic templates & fonts',
+              _featureRow(Icons.auto_fix_high_outlined, 'Enhance', free: true),
+              _featureRow(Icons.grid_view_outlined, 'Basic templates & fonts',
                   free: true),
               _featureRow(Icons.verified_outlined, 'Watermark-free export',
                   free: true),
@@ -487,7 +485,7 @@ class PaywallExitSheet extends StatelessWidget {
                 height: 4,
                 decoration: BoxDecoration(
                   color: colorScheme.onSurfaceVariant.withOpacity(0.4),
-                  borderRadius: BorderRadius.circular(2),
+                  borderRadius: BorderRadius.circular(999),
                 ),
               ),
             ),
@@ -517,7 +515,7 @@ class PaywallExitSheet extends StatelessWidget {
                       foregroundColor: const Color(0xFF1C1917),
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(11),
+                        borderRadius: BorderRadius.circular(12),
                       ),
                     ),
                     child: const Text(
@@ -533,7 +531,7 @@ class PaywallExitSheet extends StatelessWidget {
                     style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(11),
+                        borderRadius: BorderRadius.circular(12),
                       ),
                     ),
                     child: const Text(

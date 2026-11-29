@@ -51,7 +51,8 @@ class EditStep {
   final DateTime createdAt;
   final bool enabled;
 
-  EditStep copyWith({String? id, String? name, DateTime? createdAt, bool? enabled}) {
+  EditStep copyWith(
+      {String? id, String? name, DateTime? createdAt, bool? enabled}) {
     return EditStep(
       id: id ?? this.id,
       name: name ?? this.name,
@@ -79,7 +80,7 @@ Future<void> showEditStack(
     context: context,
     isScrollControlled: true,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (context) {
       return EditStackSheet(
@@ -120,7 +121,8 @@ class EditStackSheet extends StatelessWidget {
   final int maxSteps;
 
   /// Keeps the latest [max] steps (default [kEditStackCap]).
-  static List<EditStep> capped(List<EditStep> steps, [int max = kEditStackCap]) {
+  static List<EditStep> capped(List<EditStep> steps,
+      [int max = kEditStackCap]) {
     if (steps.length <= max) return List<EditStep>.from(steps);
     return steps.sublist(steps.length - max);
   }
@@ -219,9 +221,7 @@ class EditStackSheet extends StatelessWidget {
                                   : Icons.visibility_off,
                               size: 20,
                             ),
-                            color: step.enabled
-                                ? _amber
-                                : Colors.black38,
+                            color: step.enabled ? _amber : Colors.black38,
                           ),
                           IconButton(
                             onPressed: () => onReopen(step),

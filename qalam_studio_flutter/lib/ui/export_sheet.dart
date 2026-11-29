@@ -73,32 +73,8 @@ class ExportRequest {
 /// flow). The sheet never writes files itself.
 ///
 /// [footer] is an optional extra section shown under the main export
-/// button — the coordinator uses it for [MultiSizeExportSection] (see
-/// `multi_size_export.dart`), so one sheet offers both the single export
-/// and the multi-size export instead of two orphaned UIs.
-///
-/// Wiring:
-///
-/// ```dart
-/// ExportSheet.show(
-///   context,
-///   canvasWidth: _page.width,   // px
-///   canvasHeight: _page.height, // px
-///   onExport: (request) {
-///     // Run the existing export with request.format / request.scale /
-///     // request.jpgQuality, reframed to request.preset.
-///   },
-///   // Optional: multi-size export in the same sheet.
-///   footer: MultiSizeExportSection(
-///     isPro: isProUser,
-///     initialSelected: const ['9:16'],
-///     onExportAll: (sizeIds) {
-///       // Run the existing export once per size id, reframed.
-///     },
-///     onNeedsPro: () => showProPaywall(),
-///   ),
-/// );
-/// ```
+/// button — the coordinator uses it for the transparent-background
+/// toggle and the PDF / Print buttons.
 class ExportSheet extends StatefulWidget {
   const ExportSheet({
     super.key,
@@ -123,7 +99,8 @@ class ExportSheet extends StatefulWidget {
   final ValueChanged<ExportRequest> onExport;
 
   /// Optional extra section under the main export button — the
-  /// coordinator passes [MultiSizeExportSection] here.
+  /// coordinator passes its footer (transparent-background toggle,
+  /// PDF / Print buttons) here.
   final Widget? footer;
 
   static Future<void> show(
@@ -141,7 +118,7 @@ class ExportSheet extends StatefulWidget {
       isScrollControlled: true,
       backgroundColor: Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (context) => ExportSheet(
         canvasWidth: canvasWidth,
@@ -197,8 +174,7 @@ class _ExportSheetState extends State<ExportSheet> {
         label: 'Original',
         width: widget.canvasWidth.round(),
         height: widget.canvasHeight.round(),
-        note:
-            '${widget.canvasWidth.round()} × ${widget.canvasHeight.round()}',
+        note: '${widget.canvasWidth.round()} × ${widget.canvasHeight.round()}',
       ),
       const ExportPreset(
         id: 'whatsapp-status',
@@ -279,7 +255,7 @@ class _ExportSheetState extends State<ExportSheet> {
                 height: 4,
                 decoration: BoxDecoration(
                   color: colorScheme.onSurfaceVariant.withOpacity(0.4),
-                  borderRadius: BorderRadius.circular(2),
+                  borderRadius: BorderRadius.circular(999),
                 ),
               ),
             ),
@@ -327,8 +303,8 @@ class _ExportSheetState extends State<ExportSheet> {
                   onTap: () => setState(() => _preset = preset),
                   borderRadius: BorderRadius.circular(12),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 8),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
@@ -349,9 +325,8 @@ class _ExportSheetState extends State<ExportSheet> {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 13,
-                            fontWeight: selected
-                                ? FontWeight.w800
-                                : FontWeight.w600,
+                            fontWeight:
+                                selected ? FontWeight.w800 : FontWeight.w600,
                             color: colorScheme.onSurface,
                           ),
                         ),

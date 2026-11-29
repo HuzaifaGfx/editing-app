@@ -353,23 +353,29 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
     final border = isDark ? const Color(0xFF2C313C) : const Color(0xFFE7E2D8);
     final sub = isDark ? const Color(0xFF94A3B8) : const Color(0xFF57534E);
     final chipBg = isDark ? const Color(0xFF262B36) : const Color(0xFFF3F0E9);
-    final selChipBg = isDark ? const Color(0xFFF59E0B).withOpacity(0.18) : const Color(0xFFFFF6E0);
-    final selChipBorder = isDark ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B);
-    final selChipFg = isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
+    final selChipBg = isDark
+        ? const Color(0xFFF59E0B).withOpacity(0.18)
+        : const Color(0xFFFFF6E0);
+    final selChipBorder =
+        isDark ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B);
+    final selChipFg =
+        isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
     const amber = Color(0xFFF59E0B);
     const onAmber = Color(0xFF1C1917);
 
     Widget aspectBtn(String label, double? ratio) {
       final sel = (_aspectRatio == null && ratio == null) ||
-          (_aspectRatio != null && ratio != null && (_aspectRatio! - ratio).abs() < 0.01);
+          (_aspectRatio != null &&
+              ratio != null &&
+              (_aspectRatio! - ratio).abs() < 0.01);
       return InkWell(
         onTap: () => _setAspect(ratio),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(
             color: sel ? selChipBg : chipBg,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(color: sel ? selChipBorder : border),
           ),
           child: Text(
@@ -377,7 +383,11 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w700,
-              color: sel ? selChipFg : (isDark ? const Color(0xFFF8FAFC) : const Color(0xFF1C1917)),
+              color: sel
+                  ? selChipFg
+                  : (isDark
+                      ? const Color(0xFFF8FAFC)
+                      : const Color(0xFF1C1917)),
             ),
           ),
         ),
@@ -387,7 +397,7 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
     return Container(
       decoration: BoxDecoration(
         color: sheetBg,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       ),
       child: SafeArea(
         top: false,
@@ -402,7 +412,7 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
                 margin: const EdgeInsets.only(bottom: 12),
                 decoration: BoxDecoration(
                   color: sub.withOpacity(0.35),
-                  borderRadius: BorderRadius.circular(2),
+                  borderRadius: BorderRadius.circular(999),
                 ),
               ),
               Row(
@@ -410,18 +420,24 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
                   const Expanded(
                     child: Text(
                       'Crop & Rotate Image',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                     ),
                   ),
                   OutlinedButton.icon(
                     onPressed: _applying ? null : _rotate90,
                     style: OutlinedButton.styleFrom(
                       side: BorderSide(color: border),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
                     ),
-                    icon: const Icon(Icons.rotate_90_degrees_cw_rounded, size: 17),
-                    label: const Text('Rotate 90°', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    icon: const Icon(Icons.rotate_90_degrees_cw_rounded,
+                        size: 17),
+                    label: const Text('Rotate 90°',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700)),
                   ),
                   const SizedBox(width: 6),
                   IconButton(
@@ -432,23 +448,26 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
               ),
               const SizedBox(height: 10),
               Container(
-                height: math.min(360, MediaQuery.of(context).size.height * 0.44),
+                height:
+                    math.min(360, MediaQuery.of(context).size.height * 0.44),
                 width: double.infinity,
                 decoration: BoxDecoration(
                   color: stageBg,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: border),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: _loading || _decodedPreview == null
-                    ? const Center(child: CircularProgressIndicator(color: amber))
+                    ? const Center(
+                        child: CircularProgressIndicator(color: amber))
                     : LayoutBuilder(
                         builder: (ctx, box) {
                           final eff = _effectiveImageSize;
                           const pad = 14.0;
                           final availW = math.max(1.0, box.maxWidth - pad * 2);
                           final availH = math.max(1.0, box.maxHeight - pad * 2);
-                          final scale = math.min(availW / eff.width, availH / eff.height);
+                          final scale =
+                              math.min(availW / eff.width, availH / eff.height);
                           final drawW = eff.width * scale;
                           final drawH = eff.height * scale;
                           final imageRect = Rect.fromLTWH(
@@ -459,8 +478,10 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
                           );
                           return GestureDetector(
                             behavior: HitTestBehavior.opaque,
-                            onPanStart: (d) => _handleDragStart(d.localPosition, imageRect),
-                            onPanUpdate: (d) => _handleDragUpdate(d.localPosition, imageRect),
+                            onPanStart: (d) =>
+                                _handleDragStart(d.localPosition, imageRect),
+                            onPanUpdate: (d) =>
+                                _handleDragUpdate(d.localPosition, imageRect),
                             onPanEnd: (_) => _dragMode = null,
                             child: CustomPaint(
                               painter: _CropPreviewPainter(
@@ -494,33 +515,40 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
                 children: [
                   Expanded(
                     child: OutlinedButton(
-                      onPressed: _applying ? null : () => Navigator.pop(context),
+                      onPressed:
+                          _applying ? null : () => Navigator.pop(context),
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 13),
                         side: BorderSide(color: border),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12)),
                       ),
-                      child: const Text('Cancel', style: TextStyle(fontWeight: FontWeight.w700)),
+                      child: const Text('Cancel',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     flex: 2,
                     child: FilledButton.icon(
-                      onPressed: _applying || _decodedPreview == null ? null : _apply,
+                      onPressed:
+                          _applying || _decodedPreview == null ? null : _apply,
                       style: FilledButton.styleFrom(
                         backgroundColor: amber,
                         foregroundColor: onAmber,
                         padding: const EdgeInsets.symmetric(vertical: 13),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12)),
                       ),
                       icon: _applying
                           ? const SizedBox(
                               width: 16,
                               height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: onAmber),
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: onAmber),
                             )
-                          : const Icon(Icons.check_rounded, size: 18, color: onAmber),
+                          : const Icon(Icons.check_rounded,
+                              size: 18, color: onAmber),
                       label: Text(
                         _applying ? 'Applying...' : 'Apply Crop',
                         style: const TextStyle(fontWeight: FontWeight.w700),
@@ -603,7 +631,12 @@ class _CropPreviewPainter extends CustomPainter {
       ..color = Colors.white
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.0;
-    for (final pt in [crop.topLeft, crop.topRight, crop.bottomLeft, crop.bottomRight]) {
+    for (final pt in [
+      crop.topLeft,
+      crop.topRight,
+      crop.bottomLeft,
+      crop.bottomRight
+    ]) {
       canvas.drawCircle(pt, 7.5, handlePaint);
       canvas.drawCircle(pt, 7.5, handleStroke);
     }

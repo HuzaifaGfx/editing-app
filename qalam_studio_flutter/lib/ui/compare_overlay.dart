@@ -1,47 +1,26 @@
 // Grade 2 — hold-to-compare overlay (mockup: Enhance / BG Remover).
 //
-// Press-and-hold on the canvas shows the ORIGINAL photo; releasing
-// returns to the edited version. After Enhance or BG Remover runs, a
-// "Hold to compare" pill shows for 3 seconds.
+// The Looks sheet's "Hold to compare" button shows the ORIGINAL photo
+// while held; releasing returns to the edited version. After Enhance or
+// BG Remover runs, the original is available for compare.
 //
-// This widget does NO image processing — it only swaps which of the two
-// child widgets is visible. Both children stay in the tree (stacked),
-// so the layout never jumps when the user holds or releases.
-//
-// Usage — wrap the editor canvas / preview:
-// ```dart
-// CompareOverlay(
-//   edited: Image.file(editedFile, fit: BoxFit.contain),
-//   original: Image.file(originalFile, fit: BoxFit.contain),
-//   showHint: _justEnhanced, // true right after Enhance / BG remover
-//   onHoldChanged: (holding) {
-//     // optional: hide toolbars while the user is comparing
-//   },
-// )
-// ```
-// Or, to compare any two widgets (not just images), pass them as
-// [edited] and [original] — both are plain [Widget]s.
-//
-// NOTE: the hold uses Flutter's long-press gesture, so the original
-// appears after the platform long-press delay (~500ms). That delay is
-// what keeps a normal tap / drag on the canvas from flashing the
-// original by accident.
+// The canvas itself has NO hold gesture any more (29 Nov 2026): the
+// old canvas long-press fired while a layer was held still to position
+// it, and the original flashed over the canvas mid-drag — Huzaifa
+// found it disturbing. Compare lives only in the Looks sheet's Hold
+// button now.
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-/// Hold-to-compare wrapper: long-press shows [original], release shows
-/// [edited] again.
+/// Hold-to-compare wrapper: while [holding] is true (driven by the
+/// Looks sheet's Hold button), [original] is shown; otherwise [edited].
 ///
-/// Discoverability (studio simplification, Phase 3): the old behaviour
-/// was long-press-only with no button, so users never discovered it.
-/// There is now a VISIBLE [HoldToCompareButton] at the bottom of the
-/// canvas (on by default — pass `showButton: false` to hide it, e.g.
-/// when the coordinator places its own button in the Looks sheet).
-/// The button uses pointer-down/up, so the original appears instantly
-/// while it is held, with no long-press delay; the canvas long-press
-/// still works exactly as before.
+/// There is NO canvas gesture any more — the old long-press fired
+/// while positioning layers and flashed the original mid-drag, so it
+/// was removed (29 Nov 2026). The visible [HoldToCompareButton] is
+/// off in the studio; the Looks sheet places its own button.
 class CompareOverlay extends StatefulWidget {
   const CompareOverlay({
     super.key,
@@ -160,70 +139,65 @@ class _CompareOverlayState extends State<CompareOverlay> {
     // External override (Looks sheet Hold button) wins while set;
     // otherwise the internal long-press / button state owns the hold.
     final holding = widget.holding ?? _holding;
-    return GestureDetector(
-      onLongPressStart: (_) => _setHolding(true),
-      onLongPressEnd: (_) => _setHolding(false),
-      onLongPressCancel: () => _setHolding(false),
-      child: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          widget.edited,
-          AnimatedOpacity(
-            opacity: holding ? 1 : 0,
-            duration: const Duration(milliseconds: 150),
-            child: widget.original,
-          ),
-          // Hint pill, top-centre, auto-hides after 3 seconds.
-          // Kept in the tree so it can fade out instead of vanishing.
-          Positioned(
-            top: 10,
-            left: 0,
-            right: 0,
-            child: IgnorePointer(
-              child: Center(
-                child: AnimatedOpacity(
-                  opacity: _hintVisible ? 1 : 0,
-                  duration: const Duration(milliseconds: 200),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1C1917).withOpacity(0.85),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      widget.hintText,
-                      style: const TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                      ),
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        widget.edited,
+        AnimatedOpacity(
+          opacity: holding ? 1 : 0,
+          duration: const Duration(milliseconds: 150),
+          child: widget.original,
+        ),
+        // Hint pill, top-centre, auto-hides after 3 seconds.
+        // Kept in the tree so it can fade out instead of vanishing.
+        Positioned(
+          top: 10,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            child: Center(
+              child: AnimatedOpacity(
+                opacity: _hintVisible ? 1 : 0,
+                duration: const Duration(milliseconds: 200),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1C1917).withOpacity(0.85),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    widget.hintText,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
                     ),
                   ),
                 ),
               ),
             ),
           ),
-          // Visible "Hold to compare" button, bottom-centre. This is
-          // what makes the feature discoverable — the hint pill alone
-          // only appears for 3 seconds after Enhance / BG remover.
-          if (widget.showButton)
-            Positioned(
-              bottom: 12,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: HoldToCompareButton(
-                  label: widget.buttonLabel,
-                  holding: holding,
-                  onHoldChanged: _setHolding,
-                ),
+        ),
+        // Visible "Hold to compare" button, bottom-centre. This is
+        // what makes the feature discoverable — the hint pill alone
+        // only appears for 3 seconds after Enhance / BG remover.
+        if (widget.showButton)
+          Positioned(
+            bottom: 12,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: HoldToCompareButton(
+                label: widget.buttonLabel,
+                holding: holding,
+                onHoldChanged: _setHolding,
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }

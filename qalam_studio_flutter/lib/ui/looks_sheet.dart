@@ -84,6 +84,7 @@ import '../models/design_project.dart';
 import 'adjust_panel.dart';
 import 'compare_overlay.dart';
 import 'enhance_panel.dart';
+import 'motion.dart';
 
 const _amber = Color(0xFFF59E0B);
 const _amberDark = Color(0xFFB45309);
@@ -300,7 +301,7 @@ Future<void> showLooksSheet(
     useSafeArea: true,
     backgroundColor: Theme.of(context).colorScheme.surface,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (_) => LooksSheet(
       initialLookName: initialLookName,
@@ -423,8 +424,7 @@ class _LooksSheetState extends State<LooksSheet> {
 
   /// Asks for a Look name, saves through the coordinator, then reloads
   /// the Saved list so the new Look appears immediately.
-  Future<void> _askSaveLookName(
-      void Function(String name) onSaveLook) async {
+  Future<void> _askSaveLookName(void Function(String name) onSaveLook) async {
     final controller = TextEditingController();
     final name = await showDialog<String>(
       context: context,
@@ -480,6 +480,13 @@ class _LooksSheetState extends State<LooksSheet> {
   }
 
   void _setAmount(double value) {
+    // Phase E §7.3: detent haptics — a click at off (0) and full (100),
+    // never on every tick (the slider has divisions: 100).
+    QalamixDetentHaptics.maybeClick(
+      previous: _amount,
+      next: value,
+      detents: const <double>[0, 100],
+    );
     setState(() {
       _amount = value;
     });
@@ -487,6 +494,13 @@ class _LooksSheetState extends State<LooksSheet> {
   }
 
   void _setAdjust(String key, double value) {
+    // Phase E §7.3: detent haptics at neutral (0) for Adjust sliders.
+    final prev = _adjustValues[key] ?? 0.0;
+    QalamixDetentHaptics.maybeClick(
+      previous: prev,
+      next: value,
+      detents: const <double>[0],
+    );
     final next = Map<String, double>.of(_adjustValues)..[key] = value;
     setState(() {
       _adjustValues = next;
@@ -512,9 +526,9 @@ class _LooksSheetState extends State<LooksSheet> {
     final onCompareHoldChanged = widget.onCompareHoldChanged;
 
     return DraggableScrollableSheet(
-      initialChildSize: 0.85,
+      initialChildSize: 0.50,
       minChildSize: 0.5,
-      maxChildSize: 0.95,
+      maxChildSize: 0.85,
       expand: false,
       builder: (context, scrollController) {
         return Column(
@@ -535,7 +549,7 @@ class _LooksSheetState extends State<LooksSheet> {
                 children: <Widget>[
                   const Expanded(
                     child: Text(
-                      'Looks',
+                      'Photo Looks',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
@@ -589,14 +603,13 @@ class _LooksSheetState extends State<LooksSheet> {
                     SizedBox(
                       width: double.infinity,
                       child: FilledButton(
-                        onPressed: () =>
-                            widget.onApplyEnhance!(_mode, _amount),
+                        onPressed: () => widget.onApplyEnhance!(_mode, _amount),
                         style: FilledButton.styleFrom(
                           backgroundColor: _amber,
                           foregroundColor: const Color(0xFF1C1917),
                           padding: const EdgeInsets.symmetric(vertical: 13),
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(12),
                           ),
                         ),
                         child: Text(
@@ -647,7 +660,7 @@ class _LooksSheetState extends State<LooksSheet> {
                         foregroundColor: const Color(0xFF1C1917),
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(12),
                         ),
                       ),
                       child: const Text(
@@ -991,7 +1004,9 @@ class _LooksSheetState extends State<LooksSheet> {
           SizedBox(
             width: 44,
             child: Text(
-              value == 0 ? '0' : (value > 0 ? '+${value.round()}' : '${value.round()}'),
+              value == 0
+                  ? '0'
+                  : (value > 0 ? '+${value.round()}' : '${value.round()}'),
               textAlign: TextAlign.right,
               style: TextStyle(
                 fontSize: 12,

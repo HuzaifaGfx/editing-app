@@ -30,7 +30,6 @@ import 'bg_finish.dart';
 import 'bg_remover_flow.dart';
 import 'collage_screen.dart';
 import 'compare_overlay.dart';
-import 'context_toolbar.dart';
 import 'create_chooser.dart';
 import 'docs_tools_screen.dart';
 import 'draw_panel.dart';
@@ -45,11 +44,13 @@ import 'home_screen.dart';
 import 'looks_sheet.dart';
 import 'selective_edits.dart';
 import 'motion.dart';
-import 'multi_size_export.dart';
 import 'new_project_sheet.dart';
 import 'onboarding_screen.dart';
+import 'paper_screens.dart';
 import 'paywall_screen.dart';
 import 'pdf_import.dart';
+import 'project_pdf_export.dart';
+import 'quick_fill_sheet.dart';
 import 'roman_urdu.dart';
 import 'settings_screen.dart';
 import 'share_card.dart';
@@ -88,11 +89,50 @@ Uint8List? _encodeJpgFromPngIsolate(_JpgEncodeRequest request) {
   return Uint8List.fromList(img.encodeJpg(decoded, quality: request.quality));
 }
 
-/// Centre-crops [pngBytes] to [targetAspect] (width / height) for the
-/// multi-size / preset export path. Returns null when no reframe is
-/// needed (aspect already matches, or the bytes do not decode) — the
-/// caller then keeps the original bytes.
-Uint8List? _reframePngToAspect(Uint8List pngBytes, double targetAspect) {
+/// L3: image dimensions from the encoded header only — no full decode.
+/// `ui.ImageDescriptor.encoded` parses the header (JPEG/PNG/WebP) and
+/// exposes width/height without decoding pixels, so asking "how big is
+/// this photo" no longer costs a ~48 MB full-res decode on the main
+/// thread. Returns null when the bytes have no readable header.
+Future<(double, double)?> _imageDimensionsFromBytes(Uint8List bytes) async {
+  ui.ImmutableBuffer? buffer;
+  try {
+    buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final descriptor = await ui.ImageDescriptor.encoded(buffer);
+    try {
+      if (descriptor.width <= 0 || descriptor.height <= 0) return null;
+      return (descriptor.width.toDouble(), descriptor.height.toDouble());
+    } finally {
+      descriptor.dispose();
+    }
+  } catch (_) {
+    return null;
+  } finally {
+    buffer?.dispose();
+  }
+}
+
+/// L4: reframe request for [_reframePngToAspectIsolate]. Plain data
+/// only, so compute() can
+/// send it to the worker isolate.
+class _ReframeRequest {
+  const _ReframeRequest(this.pngBytes, this.targetAspect, this.maxLongestSide);
+  final Uint8List pngBytes;
+  final double targetAspect;
+
+  /// Longest side of the result, or 0 for "keep the cropped size".
+  final int maxLongestSide;
+}
+
+/// L4: centre-crops [request.pngBytes] to [request.targetAspect]
+/// (width / height) for the preset export path. Runs in an
+/// isolate via compute() — decode + crop + PNG encode no longer block
+/// the UI. Returns null when no reframe is needed (aspect already
+/// matches, or the bytes do not decode) — the caller then keeps the
+/// original bytes.
+Uint8List? _reframePngToAspectIsolate(_ReframeRequest request) {
+  final pngBytes = request.pngBytes;
+  final targetAspect = request.targetAspect;
   if (targetAspect <= 0) return null;
   final decoded = img.decodePng(pngBytes);
   if (decoded == null) return null;
@@ -113,6 +153,161 @@ Uint8List? _reframePngToAspect(Uint8List pngBytes, double targetAspect) {
         img.copyCrop(decoded, x: 0, y: y, width: decoded.width, height: h);
   }
   return Uint8List.fromList(img.encodePng(cropped));
+}
+
+/// L1: a slider row that owns its own value notifier. A drag updates
+/// the notifier, which rebuilds ONLY this row (thumb + value label)
+/// through a ValueListenableBuilder with the static label passed as
+/// `child:`. The parent's [onChanged] only mutates the layer and bumps
+/// the canvas repaint tick (see [_StudioScreenState._liveLayerChange]) —
+/// it never calls setState, so a slider tick no longer rebuilds all
+/// five tabs. External value changes (layer switch, undo, preset,
+/// +/- buttons) arrive as a new [value] and are synced in
+/// didUpdateWidget; the row's own drags are tracked separately so they
+/// are never clobbered by that sync.
+class _SliderRow extends StatefulWidget {
+  const _SliderRow(
+    this.label,
+    this.value,
+    this.min,
+    this.max,
+    this.onChanged, {
+    this.onChangeEnd,
+    this.allowCustomInput = false,
+    this.inputMin,
+    this.inputMax,
+    this.numberBoxKey,
+    this.detents,
+  });
+
+  final String label;
+  final double value;
+  final double min;
+  final double max;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onChangeEnd;
+  final bool allowCustomInput;
+  final double? inputMin;
+  final double? inputMax;
+
+  /// Key for the exact-number box (only the Size row uses one): keeps
+  /// the box's text in sync when the selected layer changes.
+  final Key? numberBoxKey;
+
+  /// Snap points for detent haptics (Phase E §7.3): a light click fires
+  /// when the drag crosses one of these values, never on every tick.
+  /// Null/empty means no haptics on this row.
+  final List<double>? detents;
+
+  @override
+  State<_SliderRow> createState() => _SliderRowState();
+}
+
+class _SliderRowState extends State<_SliderRow> {
+  late final ValueNotifier<double> _value;
+  late double _lastExternalValue;
+
+  @override
+  void initState() {
+    super.initState();
+    _value = ValueNotifier<double>(widget.value);
+    _lastExternalValue = widget.value;
+  }
+
+  @override
+  void didUpdateWidget(covariant _SliderRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.value != _lastExternalValue) {
+      _lastExternalValue = widget.value;
+      _value.value = widget.value;
+    }
+  }
+
+  @override
+  void dispose() {
+    _value.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(double v) {
+    QalamixDetentHaptics.maybeClick(
+      previous: _value.value,
+      next: v,
+      detents: widget.detents ?? const <double>[],
+    );
+    _lastExternalValue = v;
+    _value.value = v;
+    widget.onChanged(v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final subColor = isDark ? const Color(0xFFD6D3D1) : const Color(0xFF57534E);
+    final textColor =
+        isDark ? const Color(0xFFFAFAF9) : const Color(0xFF1C1917);
+    final amber = isDark ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B);
+    final iMin = widget.inputMin ?? widget.min;
+    final iMax = widget.inputMax ?? widget.max;
+    final labelChild = SizedBox(
+      width: 110,
+      child: Text(
+        widget.label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+            fontSize: 12, fontWeight: FontWeight.w500, color: subColor),
+      ),
+    );
+    return ValueListenableBuilder<double>(
+      valueListenable: _value,
+      builder: (context, val, child) {
+        return Row(
+          children: [
+            child!,
+            Expanded(
+              child: Slider(
+                value: val.clamp(widget.min, widget.max),
+                min: widget.min,
+                max: widget.max,
+                activeColor: amber,
+                onChanged: _onChanged,
+                onChangeEnd: widget.onChangeEnd,
+              ),
+            ),
+            if (widget.allowCustomInput)
+              SizedBox(
+                width: 58,
+                child: _ExactNumberBox(
+                  key: widget.numberBoxKey,
+                  value: val,
+                  min: iMin,
+                  max: iMax,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 12),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+                  onChanged: _onChanged,
+                ),
+              )
+            else
+              SizedBox(
+                width: 42,
+                child: Text(
+                  val.toStringAsFixed(val > 5 ? 0 : 2),
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: textColor),
+                ),
+              ),
+          ],
+        );
+      },
+      child: labelChild,
+    );
+  }
 }
 
 class StudioScreen extends StatefulWidget {
@@ -158,6 +353,13 @@ class _StudioScreenState extends State<StudioScreen>
   final TextEditingController _sigTextController = TextEditingController();
 
   List<DesignProject> _projects = [];
+
+  /// Phase E (§7.4 skeleton): true until [_loadSavedProjects] finishes
+  /// its first async disk load. While true, Home shows skeleton cards
+  /// in the Recent Projects grid instead of the empty state — on cold
+  /// start the list used to flash "no projects" before the real list
+  /// popped in.
+  bool _projectsLoading = true;
   String _projectSearchQuery = '';
   final TextEditingController _projectSearchController =
       TextEditingController();
@@ -192,8 +394,8 @@ class _StudioScreenState extends State<StudioScreen>
   // Nav index -> IndexedStack child (nav 2 is an action, never selected).
   static const _navToStack = <int>[1, 3, 1, 2, 4];
   // Docs Tools sub-view inside the More tab: null = hub grid,
-  // 'fill' | 'sign' | 'docs' = the relocated Fill / Sign & Seal / Docs
-  // views (features unchanged, only their entry point moved).
+  // 'sign' | 'docs' = the relocated Sign & Seal / Docs views
+  // (features unchanged, only their entry point moved).
   String? _docsTool;
   bool _inStudio = false;
   (int, String)? _studioEntrySnapshot;
@@ -201,22 +403,62 @@ class _StudioScreenState extends State<StudioScreen>
   // single-purpose content at a time, picked by the 5-item rail
   // (Looks / Text / BG Remove / Layers / More). null = panel closed.
   _StudioPanel? _panelKind;
+  // Option A (panel-size research): one sheet, three snap points.
+  // _sheetExpanded=false -> peek (handle + rail only, ~100 dp, canvas
+  // ~62%); expanded + not tall -> half (50% of screen, M3 cap);
+  // expanded + tall -> full (85%, long lists only). Nothing
+  // auto-opens the sheet: it stays at peek until the user drags it
+  // up, taps a rail item, or taps Edit in the floating layer pill.
   bool _sheetExpanded = false;
-  bool _sheetAutoExpanded =
-      false; // auto-open the panel once, on first studio open
-  bool _sheetUserCollapsed =
-      false; // user deliberately collapsed the panel; stop auto-opening on layer select
   bool _sheetTall = false;
-  // Selective Edits state (Advanced panel): the control points and
-  // values the user set. Values apply whole-photo (see
-  // _openSelectiveEditsSheet); points are kept for the 3 Dec engine.
+  // Option A: canvas zoom lives in the top bar now. Owned here so the
+  // top bar and the canvas share one zoom value (see
+  // CanvasZoomController in layer_canvas.dart).
+  final CanvasZoomController _canvasZoomController = CanvasZoomController();
+  // L1: slider ticks never call setState. A tick mutates the layer and
+  // bumps this notifier; the artboard painter listens to it and
+  // repaints, while the slider row rebuilds itself through its own
+  // ValueListenableBuilder (see _SliderRow). Nothing else rebuilds.
+  final ValueNotifier<int> _canvasRepaintTick = ValueNotifier<int>(0);
+  // L2: true while a canvas-affecting slider is being dragged. The
+  // painter renders effects at preview quality (blur stack skipped)
+  // until the drag ends.
+  final ValueNotifier<bool> _canvasPreviewQuality = ValueNotifier<bool>(false);
+  // L1 lazy tabs: the IndexedStack builds a tab's subtree on first
+  // visit only (Home is pre-added). Visited tabs stay mounted, so
+  // scroll/slider state survives a tab switch.
+  final Set<int> _visitedTabs = {1};
+  // New Text panel (deep research §7): which of its 6 sections are open.
+  // Text (0) is open by default; reset on every text-layer select so the
+  // panel always starts from the same place.
+  final Set<int> _openTextSections = {0};
+  // New Text panel: "More colours" row open or not (Colour section).
+  bool _textColorMoreOpen = false;
+  // Selective Edits state: the control points and values the user set.
+  // Values apply whole-photo (see _openSelectiveEditsSheet); points are
+  // kept for the 3 Dec engine.
   List<SelectivePoint> _selectivePoints = const [];
   SelectiveValues _selectiveValues = const SelectiveValues();
-  SelectiveMaskKind _selectiveMask = SelectiveMaskKind.none;
   Timer? _autosaveTimer;
   Timer? _signSealAutosaveTimer;
   final Map<String, Uint8List> _projectThumbCache = {};
   final Map<String, int> _projectThumbStamp = {};
+
+  /// L3: project thumbnails are an LRU of 20 (a Dart Map literal is a
+  /// LinkedHashMap, so the first key is the oldest). The disk copy in
+  /// `qalamix_thumbs/` is untouched — an evicted entry is re-generated
+  /// on demand by [_ensureProjectThumbnails].
+  void _cacheProjectThumb(String id, Uint8List bytes, int stamp) {
+    _projectThumbCache.remove(id);
+    _projectThumbCache[id] = bytes;
+    _projectThumbStamp[id] = stamp;
+    while (_projectThumbCache.length > 20) {
+      final evicted = _projectThumbCache.keys.first;
+      _projectThumbCache.remove(evicted);
+      _projectThumbStamp.remove(evicted);
+    }
+  }
+
   final Set<String> _projectThumbGenerating = {};
   bool _exportTransparentCanvas = false;
   bool _showGuides = true;
@@ -242,11 +484,6 @@ class _StudioScreenState extends State<StudioScreen>
   final List<EditStep> _redoSteps = <EditStep>[];
   String _exportFormat = 'png';
   int _exportJpgQuality = 85;
-
-  // Pro status: false until real payments land on 3 Dec (the paywall is
-  // honest — `paymentsAvailable: false`). The multi-size export footer
-  // uses it to gate "Export all" behind the paywall sheet.
-  bool _isProUser = false;
 
   // Looks sheet state (Phase 2, M1/M2): the one preset strip + the one
   // Enhance. `_currentLookName` / `_adjustValues` mirror the target
@@ -393,6 +630,9 @@ class _StudioScreenState extends State<StudioScreen>
     _saveHudEntry?.remove();
     _saveHudEntry = null;
     _textController.dispose();
+    _canvasZoomController.dispose();
+    _canvasRepaintTick.dispose();
+    _canvasPreviewQuality.dispose();
     _sigTextController.dispose();
     _projectSearchController.dispose();
     _stampOrgCtrl.dispose();
@@ -435,7 +675,7 @@ class _StudioScreenState extends State<StudioScreen>
                     padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
                     decoration: BoxDecoration(
                       color: isDark ? const Color(0xFF1E222B) : Colors.white,
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(12),
                       border: Border.all(
                           color: borderCol.withOpacity(0.75), width: 1.4),
                       boxShadow: [
@@ -464,16 +704,37 @@ class _StudioScreenState extends State<StudioScreen>
                                         color: _brandNib,
                                       ),
                                     )
-                                  : Icon(
-                                      isError
-                                          ? Icons.error_outline_rounded
-                                          : Icons.check_circle_rounded,
-                                      key: ValueKey(_saveHudPhase),
-                                      color: isError
-                                          ? const Color(0xFFEF4444)
-                                          : const Color(0xFF10B981),
-                                      size: 24,
-                                    ),
+                                  : isError
+                                      ? Icon(
+                                          Icons.error_outline_rounded,
+                                          key: ValueKey(_saveHudPhase),
+                                          color: const Color(0xFFEF4444),
+                                          size: 24,
+                                        )
+                                      // Phase E (§7.3 export success): the
+                                      // check pops 0.8→1.0 in 300 ms with
+                                      // one overshoot (easeOutBack) as it
+                                      // mounts — a fresh key per phase, so
+                                      // the pop replays on every success.
+                                      : TweenAnimationBuilder<double>(
+                                          key: ValueKey(_saveHudPhase),
+                                          tween: Tween<double>(
+                                              begin: 0.8, end: 1.0),
+                                          duration:
+                                              const Duration(milliseconds: 300),
+                                          curve: Curves.easeOutBack,
+                                          builder: (context, scale, child) {
+                                            return Transform.scale(
+                                              scale: scale,
+                                              child: child,
+                                            );
+                                          },
+                                          child: const Icon(
+                                            Icons.check_circle_rounded,
+                                            color: Color(0xFF10B981),
+                                            size: 24,
+                                          ),
+                                        ),
                             ),
                             const SizedBox(width: 10),
                             Flexible(
@@ -623,7 +884,7 @@ class _StudioScreenState extends State<StudioScreen>
       isScrollControlled: true,
       backgroundColor: _panelBg,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) {
         return SafeArea(
@@ -639,7 +900,7 @@ class _StudioScreenState extends State<StudioScreen>
                     height: 4,
                     decoration: BoxDecoration(
                       color: _mutedColor.withOpacity(0.4),
-                      borderRadius: BorderRadius.circular(2),
+                      borderRadius: BorderRadius.circular(999),
                     ),
                   ),
                 ),
@@ -651,7 +912,7 @@ class _StudioScreenState extends State<StudioScreen>
                       height: 38,
                       decoration: BoxDecoration(
                         color: _isDark ? const Color(0xFF16191E) : Colors.white,
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: _borderColor),
                       ),
                       clipBehavior: Clip.antiAlias,
@@ -684,19 +945,10 @@ class _StudioScreenState extends State<StudioScreen>
                   ],
                 ),
                 const SizedBox(height: 14),
-                _tourTile(
-                  Icons.receipt_long_rounded,
-                  'Cash Memo, Letterhead & Certificate',
-                  'Docs Tools includes ready-to-edit Urdu Cash Memo, Letterhead, and Certificate templates.',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    setState(() {
-                      _inStudio = false;
-                      _navIndex = 4;
-                      _docsTool = 'docs';
-                    });
-                  },
-                ),
+                // Phase E (plan H4): the generic Docs Tools tour tile is
+                // gone — Docs has one entry, More nav, only. Sign & Seal
+                // and Quick Fill keep their own tiles below: they are
+                // distinct tools, not the Docs hub.
                 _tourTile(
                   Icons.verified_rounded,
                   'Official Stamps & Signatures',
@@ -731,8 +983,8 @@ class _StudioScreenState extends State<StudioScreen>
                 ),
                 _tourTile(
                   Icons.edit_note_rounded,
-                  'Quick Fill & Portable Share',
-                  'Swap customer names or photos in seconds from Docs Tools › Fill without changing layer coordinates.',
+                  'Quick Fill',
+                  'Swap customer names or photos in seconds — tap Fill on a template or project. Layout and coordinates stay the same.',
                   onTap: () {
                     Navigator.pop(ctx);
                     setState(() {
@@ -918,13 +1170,19 @@ class _StudioScreenState extends State<StudioScreen>
       if (!mounted) return;
       setState(() {
         _projects = list;
+        // Phase E: the Home grid can render now — stop the skeleton.
+        _projectsLoading = false;
         final curIdx = list.indexWhere((p) => p.id == _project.id);
         _project = curIdx >= 0 ? list[curIdx] : list.first;
         _pageIndex = 0;
       });
       await _rehydrateProjectFilters(_project);
       unawaited(_ensureProjectThumbnails(list));
-    } catch (_) {}
+    } catch (_) {
+      // Phase E: even on failure the skeleton must not spin forever —
+      // Home falls back to its empty state.
+      if (mounted) setState(() => _projectsLoading = false);
+    }
   }
 
   Future<void> _loadCachedThumbnailsFromDisk(List<DesignProject> list) async {
@@ -940,8 +1198,7 @@ class _StudioScreenState extends State<StudioScreen>
           if (stamp == proj.updatedAt) {
             final bytes = await imgFile.readAsBytes();
             if (bytes.isNotEmpty) {
-              _projectThumbCache[proj.id] = bytes;
-              _projectThumbStamp[proj.id] = stamp;
+              _cacheProjectThumb(proj.id, bytes, stamp);
             }
           }
         }
@@ -976,8 +1233,7 @@ class _StudioScreenState extends State<StudioScreen>
           .writeAsString('${proj.updatedAt}');
       if (!mounted) return;
       setState(() {
-        _projectThumbCache[proj.id] = bytes;
-        _projectThumbStamp[proj.id] = proj.updatedAt;
+        _cacheProjectThumb(proj.id, bytes, proj.updatedAt);
       });
     } catch (_) {
     } finally {
@@ -1005,6 +1261,29 @@ class _StudioScreenState extends State<StudioScreen>
       if (!mounted) return;
       unawaited(_saveCurrentProject(showToast: false));
     });
+  }
+
+  /// L1: a slider tick on a canvas-affecting control. Mutates the layer
+  /// (or filter) and repaints ONLY the canvas — via
+  /// [_canvasRepaintTick], which the artboard painter listens to — with
+  /// no setState, so none of the five tabs rebuilds. The slider row
+  /// itself updates through its own notifier (see _SliderRow).
+  /// [previewQuality] is set on the first tick of a drag and cleared by
+  /// [_endLiveLayerChange] so the painter renders at preview quality
+  /// while the slider moves.
+  void _liveLayerChange(void Function() mutate) {
+    _canvasPreviewQuality.value = true;
+    mutate();
+    _canvasRepaintTick.value++;
+  }
+
+  /// L1/L2: end of a slider drag. Full-quality paint comes back (the
+  /// next canvas paint uses the pre-composed Picture), the panel
+  /// refreshes once, and the autosave is scheduled.
+  void _endLiveLayerChange() {
+    _canvasPreviewQuality.value = false;
+    setState(() {});
+    _scheduleAutosave();
   }
 
   void _scheduleSignSealAutosave({
@@ -1135,7 +1414,7 @@ class _StudioScreenState extends State<StudioScreen>
               backgroundColor: Colors.redAccent,
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
+                  borderRadius: BorderRadius.circular(12)),
             ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete',
@@ -1298,15 +1577,12 @@ class _StudioScreenState extends State<StudioScreen>
     setState(() {
       _selectedLayerId = id;
       if (id != null) {
-        // Auto-open the panel on layer select, with the content that
-        // fits the layer (text -> Text, anything else -> Advanced),
-        // unless the user deliberately collapsed it.
-        final kind = _panelKindForLayer(_activeLayer);
-        if (!_sheetUserCollapsed && kind != null) {
-          _panelKind = kind;
-          _sheetExpanded = true;
-          _sheetTall = false;
-        }
+        // Option A: selecting a layer does NOT open the sheet — the
+        // sheet stays at peek and a floating pill offers Edit /
+        // Duplicate / Lock / Delete. Remember which panel fits the
+        // layer so opening the sheet (rail tap / drag / pill Edit)
+        // shows the right content.
+        _panelKind = _panelKindForLayer(_activeLayer);
       } else {
         _sheetExpanded = false;
         _sheetTall = false;
@@ -1315,6 +1591,10 @@ class _StudioScreenState extends State<StudioScreen>
       final l = _activeLayer;
       if (l != null && l.type == LayerType.text) {
         _textController.text = l.text;
+        // New Text panel: always start with only the Text section open.
+        _openTextSections
+          ..clear()
+          ..add(0);
       }
     });
   }
@@ -1408,31 +1688,17 @@ class _StudioScreenState extends State<StudioScreen>
     _restoreEncodedSnapshot(next);
   }
 
-  /// First studio entry in this session auto-opens the panel so the
-  /// tools are visible right away. Later entries keep the previous
-  /// behaviour (open only when a layer is already selected).
-  bool _sheetExpandedOnStudioEntry() {
-    if (_sheetAutoExpanded) return false;
-    _sheetAutoExpanded = true;
-    return true;
-  }
-
   void _enterStudio({bool snapshotCurrent = true}) {
     setState(() {
       if (snapshotCurrent) {
         _studioEntrySnapshot = (_pageIndex, _project.encode());
       }
       _inStudio = true;
-      final autoExpandSheet = _sheetExpandedOnStudioEntry();
-      if (autoExpandSheet || _selectedLayerId != null) {
-        final kind = _panelKindForLayer(_activeLayer);
-        if (kind != null) {
-          _sheetExpanded = true;
-          _panelKind ??= kind;
-        }
-      }
+      // Option A: entering the studio does NOT auto-open the sheet —
+      // the sheet stays at peek (handle + rail) so the user sees the
+      // canvas first. Remember which panel fits the selected layer.
+      _panelKind ??= _panelKindForLayer(_activeLayer);
       _sheetTall = false;
-      _sheetUserCollapsed = false;
       if (_activeLayer?.type == LayerType.text) {
         _textController.text = _activeLayer!.text;
       }
@@ -1448,7 +1714,7 @@ class _StudioScreenState extends State<StudioScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _cardBg,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Text(
           'Exit Studio?',
           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
@@ -1476,7 +1742,7 @@ class _StudioScreenState extends State<StudioScreen>
               backgroundColor: _inkPrimary,
               foregroundColor: _onInkPrimary,
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
+                  borderRadius: BorderRadius.circular(12)),
             ),
             onPressed: () => Navigator.pop(ctx, 'save'),
             child: const Text('Save & Exit',
@@ -1651,7 +1917,12 @@ class _StudioScreenState extends State<StudioScreen>
   }
 
   Future<void> _replaceLayerImageKeepingConfig(DesignLayer layer) async {
-    final picked = await _picker.pickImage(source: ImageSource.gallery);
+    final picked = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 2048,
+      maxHeight: 2048,
+      imageQuality: 85,
+    );
     if (picked == null) return;
     await _runWithSavingHud(
       savingTitle: 'Updating Image...',
@@ -1712,39 +1983,14 @@ class _StudioScreenState extends State<StudioScreen>
     return cleaned.length > 40 ? cleaned.substring(0, 40) : cleaned;
   }
 
+  /// Project PDF (Save / Share / Print): delegates to
+  /// [buildProjectPdfBytes] (see project_pdf_export.dart) — text layers
+  /// are drawn as real selectable vector text on top of a raster of
+  /// the rest of the page, and a text-only page is pure vector (no
+  /// raster at all). The old body rasterized every page to PNG, so
+  /// text could not be selected and every page paid a full render.
   Future<Uint8List> _buildProjectPdfBytes(double scale) async {
-    final doc = pw.Document();
-    final failedPages = <int>[];
-    for (var i = 0; i < _project.pages.length; i++) {
-      final pg = _project.pages[i];
-      final pgBytes = await renderPagePngBytes(
-        pg,
-        pixelRatio: scale,
-        forceTransparentBackground: false,
-        maxLongestSide: 3200,
-      );
-      if (pgBytes != null && pgBytes.isNotEmpty) {
-        final pdfImg = pw.MemoryImage(pgBytes);
-        doc.addPage(
-          pw.Page(
-            pageFormat: PdfPageFormat(pg.width, pg.height),
-            margin: pw.EdgeInsets.zero,
-            build: (_) =>
-                pw.Center(child: pw.Image(pdfImg, fit: pw.BoxFit.contain)),
-          ),
-        );
-      } else {
-        failedPages.add(i + 1);
-      }
-    }
-    // Never hand back a silently incomplete (or empty) PDF as a success.
-    if (failedPages.isNotEmpty) {
-      throw Exception('Could not render page(s): ${failedPages.join(', ')}');
-    }
-    if (_project.pages.isEmpty) {
-      throw Exception('Could not render page(s): project has no pages');
-    }
-    return doc.save();
+    return buildProjectPdfBytes(_project, scale);
   }
 
   Future<void> _executeExport({
@@ -1855,10 +2101,14 @@ class _StudioScreenState extends State<StudioScreen>
       savedTitle: shareOnly ? 'Ready to Share' : 'Saved to Gallery',
       savedSubtitle: '${format.toUpperCase()} · ${scale.toStringAsFixed(0)}x',
       action: () async {
+        // L4: the render is capped at 4096 px longest side; the layer
+        // images decode at their drawn size and the PNG encode runs in
+        // an isolate (see renderPagePngBytes).
         final pngBytes = await renderPagePngBytes(
           _page,
           pixelRatio: scale,
           forceTransparentBackground: format == 'png' && transparent,
+          maxLongestSide: 4096,
         );
         if (pngBytes == null || pngBytes.isEmpty) {
           throw Exception('Canvas render failed');
@@ -1881,7 +2131,11 @@ class _StudioScreenState extends State<StudioScreen>
           if (composited != null) rasterBytes = composited;
         }
         if (targetAspect != null) {
-          final reframed = _reframePngToAspect(rasterBytes, targetAspect);
+          // L4: the crop/encode half of the reframe runs in an isolate.
+          final reframed = await compute(
+            _reframePngToAspectIsolate,
+            _ReframeRequest(rasterBytes, targetAspect, 0),
+          );
           if (reframed != null) rasterBytes = reframed;
         }
         final Uint8List outBytes;
@@ -1920,8 +2174,7 @@ class _StudioScreenState extends State<StudioScreen>
         context,
         onChoosePlan: _onChoosePlan,
       ));
-      final hasPhoto =
-          _page.layers.any((l) => l.type == LayerType.image);
+      final hasPhoto = _page.layers.any((l) => l.type == LayerType.image);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Saved to Gallery: $savedLocation'),
@@ -1951,36 +2204,15 @@ class _StudioScreenState extends State<StudioScreen>
 
   /// Output aspect (width / height) for an [ExportPreset], or null for
   /// 'original' (keep the canvas aspect). The other presets reframe the
-  /// raster with a centre-crop (see [_reframePngToAspect]).
+  /// raster with a centre-crop (see [_reframePngToAspectIsolate]).
   double? _exportPresetAspect(ExportPreset preset) {
     if (preset.id == 'original') return null;
     return preset.width / preset.height;
   }
 
-  /// Multi-size export: runs the existing export once per size id,
-  /// reframed to that size's aspect (9:16 / 4:5 / 1:1). Sequential,
-  /// foreground — same as the Projects batch edit.
-  Future<void> _exportMultiSize(List<String> sizeIds) async {
-    for (final id in sizeIds) {
-      final option = MultiSizeOption.options.firstWhere(
-        (o) => o.id == id,
-        orElse: () => MultiSizeOption.options.first,
-      );
-      await _executeExport(
-        format: 'png',
-        scale: 2.0,
-        transparent: false,
-        shareOnly: false,
-        asPdf: false,
-        jpgQuality: 85,
-        targetAspect: option.aspectRatio,
-      );
-    }
-  }
-
   /// Export entry point (Phase 2 integration, wiring #5): the merged
-  /// [ExportSheet] (JPG/PNG quick path, size presets, live estimate)
-  /// with [MultiSizeExportSection] in its footer. PDF and Print stay
+  /// [ExportSheet] (JPG/PNG quick path, size presets, live estimate).
+  /// PDF and Print stay
   /// reachable from the same sheet (footer buttons) — the old inline
   /// sheet's only PDF/Print path — and the PNG transparent-background
   /// toggle lives in the footer too.
@@ -1989,10 +2221,15 @@ class _StudioScreenState extends State<StudioScreen>
     // Background" switch (PNG only). The onExport closure reads the
     // value the footer last set.
     var transparent = false;
+    // L4: the sheet's own default stays 2.0 (see export_sheet.dart),
+    // but a canvas over 1080 px longest side starts at 1.0 — 2x on a
+    // 1080 canvas is a 2160 px export nobody asked for.
+    final sheetScale = math.max(_page.width, _page.height) > 1080 ? 1.0 : 2.0;
     await ExportSheet.show(
       context,
       canvasWidth: _page.width,
       canvasHeight: _page.height,
+      initialScale: sheetScale,
       onExport: (request) {
         unawaited(_executeExport(
           format: request.format,
@@ -2020,16 +2257,6 @@ class _StudioScreenState extends State<StudioScreen>
               activeColor: _amber,
               onChanged: (v) => setFooterState(() => transparent = v),
             ),
-          ),
-          MultiSizeExportSection(
-            isPro: _isProUser,
-            initialSelected: const ['9:16'],
-            onExportAll: (sizeIds) {
-              // The section does not pop the sheet itself.
-              Navigator.of(context).pop();
-              unawaited(_exportMultiSize(sizeIds));
-            },
-            onNeedsPro: () => _showProPaywall(),
           ),
           const SizedBox(height: 8),
           TextButton.icon(
@@ -2073,7 +2300,12 @@ class _StudioScreenState extends State<StudioScreen>
   /// Tab 0 Import Canvas Image, More → Canvas Photo) — the photo is
   /// picked a single time and never re-picked for the second question.
   Future<void> _addPhoto() async {
-    final picked = await _picker.pickImage(source: ImageSource.gallery);
+    final picked = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 2048,
+      maxHeight: 2048,
+      imageQuality: 85,
+    );
     if (picked == null || !mounted) return;
     final asCanvas = await showDialog<bool>(
       context: context,
@@ -2115,9 +2347,17 @@ class _StudioScreenState extends State<StudioScreen>
   Future<void> _insertCanvasPhoto(XFile picked) async {
     final permanentPath = await _persistPickedImageOffline(picked.path);
     final bytes = await File(permanentPath).readAsBytes();
-    final decoded = img.decodeImage(bytes);
-    final natW = (decoded?.width ?? 1080).toDouble();
-    final natH = (decoded?.height ?? 1080).toDouble();
+    // L3: dimensions come from the encoded header only (no full-res
+    // decode), and the canvas is capped at 2048 px longest side.
+    final dims = await _imageDimensionsFromBytes(bytes);
+    var natW = dims?.$1 ?? 1080;
+    var natH = dims?.$2 ?? 1080;
+    final longestSide = math.max(natW, natH);
+    if (longestSide > 2048) {
+      final factor = 2048 / longestSide;
+      natW *= factor;
+      natH *= factor;
+    }
 
     final canvasLayer = DesignLayer(
       id: 'canvas_${DateTime.now().microsecondsSinceEpoch}',
@@ -2158,9 +2398,11 @@ class _StudioScreenState extends State<StudioScreen>
   Future<void> _insertOverlayPhoto(XFile picked) async {
     final permanentPath = await _persistPickedImageOffline(picked.path);
     final bytes = await File(permanentPath).readAsBytes();
-    final decoded = img.decodeImage(bytes);
-    final natW = (decoded?.width ?? 600).toDouble();
-    final natH = (decoded?.height ?? 600).toDouble();
+    // L3: dimensions come from the encoded header only (no full-res
+    // decode); only the aspect ratio is needed here.
+    final dims = await _imageDimensionsFromBytes(bytes);
+    final natW = dims?.$1 ?? 600;
+    final natH = dims?.$2 ?? 600;
     final ratio = natW / (natH <= 0 ? 1 : natH);
     final targetW = _page.width * 0.6;
     final targetH = targetW / ratio;
@@ -2242,7 +2484,7 @@ class _StudioScreenState extends State<StudioScreen>
       context: context,
       backgroundColor: _panelBg,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -2465,7 +2707,7 @@ class _StudioScreenState extends State<StudioScreen>
               backgroundColor: Colors.redAccent,
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
+                  borderRadius: BorderRadius.circular(12)),
             ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete',
@@ -2491,7 +2733,6 @@ class _StudioScreenState extends State<StudioScreen>
     });
     _scheduleAutosave();
   }
-
 
   Future<void> _applyWhiteRemoval(DesignLayer layer, double tolerance) async {
     if (layer.localImagePath == null) return;
@@ -2696,26 +2937,25 @@ class _StudioScreenState extends State<StudioScreen>
     unawaited(_generateAndCacheProjectThumb(imported));
   }
 
-
   @override
   Widget build(BuildContext context) {
     final stageBg = _isDark ? const Color(0xFF12141A) : const Color(0xFFE6E1D6);
 
-    const hubTitles = [
-      'Home',
-      'Projects',
-      'Create',
-      'Templates',
-      'Docs Tools'
-    ];
+    const hubTitles = ['Home', 'Projects', 'Create', 'Templates', 'Docs Tools'];
     // Subtitle for the More tab: the open Docs Tool, or the hub name.
-    final hubSubtitle = _docsTool == 'fill'
-        ? 'Quick Fill'
-        : _docsTool == 'sign'
-            ? 'Sign & Seal'
-            : _docsTool == 'docs'
-                ? 'Docs & Scanner'
-                : hubTitles[_navIndex.clamp(0, hubTitles.length - 1)];
+    final hubSubtitle = _docsTool == 'sign'
+        ? 'Sign & Seal'
+        : _docsTool == 'docs'
+            ? 'Docs & Scanner'
+            : hubTitles[_navIndex.clamp(0, hubTitles.length - 1)];
+    // L1 lazy tabs: a tab's subtree is built on first visit only and
+    // stays mounted afterwards, so scroll/slider state survives a tab
+    // switch and the first build only pays for the visible tab. The
+    // current tab is always marked visited here (this covers every
+    // studio entry point — there are many — with no per-site edits);
+    // the set only grows and never triggers a rebuild by itself.
+    if (_inStudio) _visitedTabs.add(0);
+    _visitedTabs.add(_navToStack[_navIndex.clamp(0, 4)]);
     return PopScope(
       canPop: !_inStudio && _docsTool == null,
       onPopInvoked: (didPop) {
@@ -2744,10 +2984,8 @@ class _StudioScreenState extends State<StudioScreen>
                         automaticallyImplyLeading: false,
                         leading: IconButton(
                           tooltip: 'Back to Docs Tools',
-                          icon: const Icon(
-                              Icons.arrow_back_rounded, size: 22),
-                          onPressed: () =>
-                              setState(() => _docsTool = null),
+                          icon: const Icon(Icons.arrow_back_rounded, size: 22),
+                          onPressed: () => setState(() => _docsTool = null),
                         ),
                         title: Text(
                           hubSubtitle,
@@ -2764,23 +3002,31 @@ class _StudioScreenState extends State<StudioScreen>
               top: !_inStudio && _docsTool == null,
               bottom: false,
               child: IndexedStack(
-              // 0 = Studio, 1 = Home, 2 = Templates, 3 = Projects,
-              // 4 = More (Docs Tools hub or the open Docs Tool view).
-              // Nav order is Home / Projects / Create (action) /
-              // Templates / More, so nav 0→1, 1→3, 3→2, 4→4.
-              // Create (nav 2) is an action, not a tab, so it has no
-              // stack child and never becomes selected.
-              index: _inStudio
-                  ? 0
-                  : _navToStack[_navIndex.clamp(0, 4)],
-              children: [
-                _buildStudioView(stageBg),
-                _buildHomeView(),
-                _buildTemplatesView(),
-                _buildProjectsView(),
-                _buildDocsToolsView(),
-              ],
-            ),
+                // 0 = Studio, 1 = Home, 2 = Templates, 3 = Projects,
+                // 4 = More (Docs Tools hub or the open Docs Tool view).
+                // Nav order is Home / Projects / Create (action) /
+                // Templates / More, so nav 0→1, 1→3, 3→2, 4→4.
+                // Create (nav 2) is an action, not a tab, so it has no
+                // stack child and never becomes selected.
+                index: _inStudio ? 0 : _navToStack[_navIndex.clamp(0, 4)],
+                children: [
+                  _visitedTabs.contains(0)
+                      ? _buildStudioView(stageBg)
+                      : const SizedBox.shrink(),
+                  _visitedTabs.contains(1)
+                      ? _buildHomeView()
+                      : const SizedBox.shrink(),
+                  _visitedTabs.contains(2)
+                      ? _buildTemplatesView()
+                      : const SizedBox.shrink(),
+                  _visitedTabs.contains(3)
+                      ? _buildProjectsView()
+                      : const SizedBox.shrink(),
+                  _visitedTabs.contains(4)
+                      ? _buildDocsToolsView()
+                      : const SizedBox.shrink(),
+                ],
+              ),
             ),
             bottomNavigationBar: _inStudio
                 ? null
@@ -2908,7 +3154,7 @@ class _StudioScreenState extends State<StudioScreen>
                                   width: 42,
                                   height: 3,
                                   child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(2),
+                                    borderRadius: BorderRadius.circular(999),
                                     child: LinearProgressIndicator(
                                       backgroundColor: _isDark
                                           ? const Color(0xFF2C313C)
@@ -2983,8 +3229,7 @@ class _StudioScreenState extends State<StudioScreen>
               onTap: () => _renameProjectDialog(_project),
               borderRadius: BorderRadius.circular(8),
               child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -3002,8 +3247,7 @@ class _StudioScreenState extends State<StudioScreen>
                           ),
                         ),
                         const SizedBox(width: 4),
-                        Icon(Icons.edit_outlined,
-                            size: 13, color: _mutedColor),
+                        Icon(Icons.edit_outlined, size: 13, color: _mutedColor),
                       ],
                     ),
                     if (_lastSavedAt != null)
@@ -3013,6 +3257,60 @@ class _StudioScreenState extends State<StudioScreen>
               ),
             ),
           ),
+          // Option A: zoom lives in the top bar now (the floating
+          // pill over the canvas is gone). The button shows the
+          // current zoom; its menu offers zoom in / out / reset.
+          // Pinch on the canvas is the primary zoom method.
+          ValueListenableBuilder<double>(
+            valueListenable: _canvasZoomController,
+            builder: (context, zoom, _) {
+              return PopupMenuButton<String>(
+                tooltip: 'Zoom',
+                padding: EdgeInsets.zero,
+                offset: const Offset(0, 40),
+                onSelected: (choice) {
+                  switch (choice) {
+                    case 'in':
+                      _canvasZoomController.setZoom(zoom + 0.25);
+                      break;
+                    case 'out':
+                      _canvasZoomController.setZoom(zoom - 0.25);
+                      break;
+                    case 'reset':
+                      _canvasZoomController.reset();
+                      break;
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'in', child: Text('Zoom in')),
+                  PopupMenuItem(value: 'out', child: Text('Zoom out')),
+                  PopupMenuItem(value: 'reset', child: Text('Reset to 100%')),
+                ],
+                child: Container(
+                  height: 34,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: _cardBg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: _isDark
+                          ? const Color(0xFF292524)
+                          : const Color(0xFFFDE68A),
+                    ),
+                  ),
+                  child: Text(
+                    '${(zoom * 100).round()}%',
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: _textColor),
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(width: 8),
           FilledButton.icon(
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFFF59E0B),
@@ -3020,20 +3318,21 @@ class _StudioScreenState extends State<StudioScreen>
               minimumSize: const Size(0, 34),
               padding: const EdgeInsets.symmetric(horizontal: 13),
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(11)),
+                  borderRadius: BorderRadius.circular(12)),
             ),
             onPressed: _showExportOptionsSheet,
             icon: const Icon(Icons.download_rounded, size: 17),
             label: const Text('Export',
-                style:
-                    TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
           ),
         ],
       ),
     );
   }
 
-  /// Mockup small button (34px, radius 11) for the editor top bar.
+  /// Mockup small button for the editor top bar: 34px visual, 48px hit
+  /// area (Phase E 48px sweep — the InkWell wraps a 48px box with the
+  /// visual centred inside).
   Widget _topBarIconButton(
     IconData icon,
     String tooltip,
@@ -3044,24 +3343,30 @@ class _StudioScreenState extends State<StudioScreen>
       message: tooltip,
       child: InkWell(
         onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(11),
-        child: Container(
-          width: 34,
-          height: 34,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: _cardBg,
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(
-              color: _isDark
-                  ? const Color(0xFF292524)
-                  : const Color(0xFFFDE68A),
+        borderRadius: BorderRadius.circular(24),
+        child: SizedBox(
+          width: 48,
+          height: 48,
+          child: Center(
+            child: Container(
+              width: 34,
+              height: 34,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: _cardBg,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _isDark
+                      ? const Color(0xFF292524)
+                      : const Color(0xFFFDE68A),
+                ),
+              ),
+              child: Icon(
+                icon,
+                size: 20,
+                color: enabled ? _textColor : _mutedColor,
+              ),
             ),
-          ),
-          child: Icon(
-            icon,
-            size: 20,
-            color: enabled ? _textColor : _mutedColor,
           ),
         ),
       ),
@@ -3081,7 +3386,7 @@ class _StudioScreenState extends State<StudioScreen>
           height: 52,
           decoration: BoxDecoration(
             color: const Color(0xFFF59E0B),
-            borderRadius: BorderRadius.circular(19),
+            borderRadius: BorderRadius.circular(20),
             boxShadow: [
               BoxShadow(
                 color: const Color(0xFFF59E0B).withOpacity(0.4),
@@ -3106,9 +3411,7 @@ class _StudioScreenState extends State<StudioScreen>
           style: TextStyle(
             fontSize: 10,
             fontWeight: FontWeight.w700,
-            color: _isDark
-                ? const Color(0xFFFBBF24)
-                : const Color(0xFFD97706),
+            color: _isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706),
           ),
         ),
       ],
@@ -3140,7 +3443,7 @@ class _StudioScreenState extends State<StudioScreen>
                   height: 5,
                   decoration: BoxDecoration(
                     color: _mutedColor.withOpacity(0.35),
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(999),
                   ),
                 ),
               ),
@@ -3189,11 +3492,21 @@ class _StudioScreenState extends State<StudioScreen>
                 subtitle: const Text('Canvas size presets and background'),
                 onTap: () => Navigator.pop(ctx, 'size'),
               ),
+              ListTile(
+                // Quick Fill (29 Nov 2026, Huzaifa): the in-Studio
+                // Fill entry for when no layer is selected (the pill
+                // is the other one). Opens the sheet for this page.
+                leading: Icon(Icons.edit_note_rounded, color: _amber),
+                title: const Text('Quick Fill'),
+                subtitle: const Text('Fill names & photos on this page'),
+                onTap: () => Navigator.pop(ctx, 'quickfill'),
+              ),
               _moreSectionTitle('Advanced'),
               ListTile(
                 leading: const Icon(Icons.tune_rounded),
                 title: const Text('Selective edits'),
-                subtitle: const Text('Control points for brightness, contrast, saturation'),
+                subtitle:
+                    const Text('Masked edits arrive with the 3 Dec engine'),
                 onTap: () => Navigator.pop(ctx, 'selective'),
               ),
               ListTile(
@@ -3218,7 +3531,7 @@ class _StudioScreenState extends State<StudioScreen>
               ListTile(
                 leading: const Icon(Icons.description_outlined),
                 title: const Text('Docs'),
-                subtitle: const Text('Fill, Sign & Seal, Pages, Scanner'),
+                subtitle: const Text('Sign & Seal, My Scans, Scanner'),
                 onTap: () => Navigator.pop(ctx, 'docs'),
               ),
               ListTile(
@@ -3250,7 +3563,7 @@ class _StudioScreenState extends State<StudioScreen>
     } else if (choice == 'fonts') {
       _openFontsLibrarySheet();
     } else if (choice == 'docs') {
-      // Phase 2 (H4): the ONE Docs entry — Fill / Sign & Seal / Pages /
+      // Phase 2 (H4): the ONE Docs entry — Sign & Seal / My Scans /
       // Scanner all live in the Docs hub. Save first, then leave the
       // studio for the hub.
       await _saveCurrentProject(showToast: false);
@@ -3260,6 +3573,8 @@ class _StudioScreenState extends State<StudioScreen>
         _navIndex = 4;
         _docsTool = null;
       });
+    } else if (choice == 'quickfill') {
+      unawaited(_openQuickFillSheet());
     } else if (choice == 'photo') {
       await _addPhoto();
     } else if (choice == 'stickers') {
@@ -3298,95 +3613,33 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
-  /// One "Edit text" chip (Phase 2, M6): the four context chips
-  /// (Font / Size / Colour / Shadow — all opened the Design tab) merge
-  /// into this single chip. It opens the text controls (Phase 3: the
-  /// Text rail sheet).
-  Widget _buildContextChips() {
-    final layer = _activeLayer;
-    if (layer == null || layer.type != LayerType.text) {
-      return const SizedBox.shrink();
-    }
-    return Container(
-      width: double.infinity,
-      color: _panelBg,
-      padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
-      child: Row(
-        children: [
-          _contextChip(
-            'Edit text',
-            highlighted: true,
-            dotColor: layer.textColor,
-            onTap: () => _showPanel(_StudioPanel.text),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _contextChip(
-    String label, {
-    bool highlighted = false,
-    Color? dotColor,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(999),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: highlighted ? _amberTintBg : _chipBg,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: highlighted ? _amberTintBorder : _borderColor,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (dotColor != null) ...[
-              Container(
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(
-                  color: dotColor,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: _borderColor),
-                ),
-              ),
-              const SizedBox(width: 6),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: highlighted ? _accentText : _textColor,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildStudioView(Color stageBg) {
     final layer = _activeLayer;
     final screenH = MediaQuery.of(context).size.height;
     final bottomInset = MediaQuery.of(context).padding.bottom;
-    final standardH = math.min(395.0, math.max(290.0, screenH * 0.41));
-    final tallH = math.min(540.0, math.max(375.0, screenH * 0.56));
-    // Cap the sheet so at least 120px of canvas stays visible below the
-    // context chips row and the 56px pages bar. (H2)
-    final maxSheetH = math.max(200.0, screenH - 56 - 56 - 120);
-    final cappedStandardH = math.min(standardH, maxSheetH);
-    final cappedTallH = math.min(tallH, maxSheetH);
+    // Option A: three snap points. Peek (~100 dp) shows only the drag
+    // handle + rail — canvas keeps ~62%. Half is 50% of the screen
+    // (M3 modal cap). Full is 85% and only for long lists, reached by
+    // dragging up from half. The old 52 dp "collapsed" height was a
+    // bug (F0): the header it had to contain is ~138 dp, so the rail
+    // painted over the canvas.
+    final peekH = 100.0;
+    final halfH = screenH * 0.5;
+    final fullH = screenH * 0.85;
     // Full bottomInset (not half): SafeArea consumes the whole inset while
     // the height only added half of it, clipping ~17px of the header on
     // gesture-nav phones. (H1)
-    final expandedH =
-        (_sheetTall ? cappedTallH : cappedStandardH) + bottomInset;
+    final expandedH = (_sheetTall ? fullH : halfH) + bottomInset;
+    // Option A typing mode: while the keyboard is open, cap the sheet
+    // so the canvas keeps room and the editor (section 1, at the top
+    // of the sheet content) stays visible above the keyboard. The
+    // editor itself never unmounts, so focus — and the keyboard —
+    // survive the resize. Styling sections wait until it closes.
+    final keyboardOpen = MediaQuery.of(context).viewInsets.bottom > 0;
+    final typingMode = keyboardOpen && _sheetExpanded;
+    final sheetH = typingMode
+        ? math.min(expandedH, 280.0 + bottomInset)
+        : (_sheetExpanded ? expandedH : (peekH + bottomInset));
 
     final canvasWidget = LayerCanvas(
       page: _page,
@@ -3396,66 +3649,94 @@ class _StudioScreenState extends State<StudioScreen>
       showGuides: _showGuides,
       hideOverlaysForExport: _hideOverlaysForExport,
       forceTransparentBackground: _exportTransparentCanvas,
+      // L1/L2: slider ticks repaint the artboard through this notifier
+      // (no widget rebuild); the preview notifier tells the painter a
+      // slider drag is in progress (blur stack skipped).
+      repaintListenable: _canvasRepaintTick,
+      previewQuality: _canvasPreviewQuality,
       onSelectLayer: _selectLayer,
       onUpdateLayer: (_) {
         setState(() {});
         _scheduleAutosave();
       },
       onInteractionStart: _pushUndoSnapshot,
+      zoomController: _canvasZoomController,
     );
 
     return Column(
       children: [
-        if (_project.pages.length > 1)
-          Container(
-            height: 44,
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: _panelBg,
-              border: Border(bottom: BorderSide(color: _borderColor)),
-            ),
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              itemCount: _project.pages.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 6),
-              itemBuilder: (ctx, i) {
-                final active = i == _pageIndex;
+        // Pages strip (29 Nov 2026, Huzaifa): always visible — the
+        // ONE place to see, switch, add and duplicate pages. The "+"
+        // chip at the end adds a blank A4 page and switches to it;
+        // long-press a page chip for Duplicate / Delete.
+        Container(
+          height: 44,
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: _panelBg,
+            border: Border(bottom: BorderSide(color: _borderColor)),
+          ),
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            itemCount: _project.pages.length + 1,
+            separatorBuilder: (_, __) => const SizedBox(width: 6),
+            itemBuilder: (ctx, i) {
+              if (i == _project.pages.length) {
+                // "+" — add a blank A4 page.
                 return InkWell(
-                  onTap: () {
-                    setState(() {
-                      _pageIndex = i;
-                      _selectedLayerId = null;
-                      _panelKind = null;
-                      _sheetExpanded = false;
-                      _sheetTall = false;
-                    });
-                  },
+                  onTap: _addStudioPage,
                   borderRadius: BorderRadius.circular(8),
                   child: Container(
                     constraints: const BoxConstraints(minWidth: 34),
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: active ? _amberTintBg : _chipBg,
+                      color: _amberTintBg,
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: active ? _amberTintBorder : _borderColor,
-                      ),
+                      border: Border.all(color: _amberTintBorder),
                     ),
-                    child: Text(
-                      '${i + 1}',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                        color: active ? _accentText : _textColor,
-                      ),
-                    ),
+                    child: Icon(Icons.add, size: 16, color: _accentText),
                   ),
                 );
-              },
-            ),
+              }
+              final active = i == _pageIndex;
+              return InkWell(
+                onTap: () {
+                  setState(() {
+                    _pageIndex = i;
+                    _selectedLayerId = null;
+                    _panelKind = null;
+                    _sheetExpanded = false;
+                    _sheetTall = false;
+                  });
+                },
+                onLongPress: () => unawaited(_showPageActionsSheet(i)),
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: active ? _amberTintBg : _chipBg,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: active ? _amberTintBorder : _borderColor,
+                    ),
+                  ),
+                  child: Text(
+                    '${i + 1}',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                      color: active ? _accentText : _textColor,
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
+        ),
         Expanded(
           child: Container(
             color: stageBg,
@@ -3468,40 +3749,46 @@ class _StudioScreenState extends State<StudioScreen>
                           original: Image.file(
                             _compareOriginalFile!,
                             fit: BoxFit.contain,
+                            cacheWidth: 1080,
+                            cacheHeight: 1920,
                           ),
-                          showHint: true,
+                          showHint: false,
+                          // 29 Nov 2026 (Huzaifa): hold-to-compare lives
+                          // ONLY in the Looks sheet's Hold button now —
+                          // no canvas button, no canvas hint, no
+                          // canvas long-press. All three disturbed the
+                          // canvas while positioning layers.
+                          showButton: false,
                           // Phase 2 (M2): while the Looks sheet is open,
                           // its Hold button drives the canvas compare.
                           holding: _looksSheetOpen ? _compareHolding : null,
                         )
                       : canvasWidget,
                 ),
+                // Option A: floating layer pill (Canva pattern) — the
+                // only layer actions visible while the sheet is at
+                // peek. Edit opens the sheet at half with the layer's
+                // panel; the rest act directly. Hidden while the
+                // sheet is open (the actions live in the sheet header
+                // then) and while exporting.
+                if (!_sheetExpanded &&
+                    layer != null &&
+                    !(layer.locked && layer.isCanvasBackground) &&
+                    !_hideOverlaysForExport)
+                  Positioned(
+                    top: 8,
+                    left: 0,
+                    right: 0,
+                    child: Center(child: _buildFloatingLayerPill(layer)),
+                  ),
               ],
             ),
           ),
         ),
-        // Context toolbar (mockup): text → Font / Size / Colour / Bold,
-        // photo → Crop / Filter / BG remove.
-        if (layer != null)
-          ContextToolbar(
-            selection: layer.type == LayerType.text
-                ? ContextSelection.text
-                : ContextSelection.photo,
-            onAction: _handleContextAction,
-          ),
-        _buildContextChips(),
-        // Selected-layer action bar (M7): Duplicate / Lock / Delete
-        // live ONLY here — one fixed place, between the canvas and
-        // the rail. Not shown for a locked PDF page (nothing editable).
-        if (layer != null && !(layer.locked && layer.isCanvasBackground))
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-            child: _buildSelectedLayerActionBar(layer),
-          ),
         AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
-          height: _sheetExpanded ? expandedH : (52 + bottomInset),
+          height: sheetH,
           decoration: BoxDecoration(
             color: _panelBg,
             border: Border(top: BorderSide(color: _borderColor)),
@@ -3519,9 +3806,8 @@ class _StudioScreenState extends State<StudioScreen>
                         if (!_sheetExpanded) {
                           _sheetExpanded = true;
                           _sheetTall = false;
-                          _panelKind ??=
-                              _panelKindForLayer(_activeLayer) ??
-                                  _StudioPanel.size;
+                          _panelKind ??= _panelKindForLayer(_activeLayer) ??
+                              _StudioPanel.size;
                         } else {
                           _sheetTall = true;
                         }
@@ -3532,7 +3818,6 @@ class _StudioScreenState extends State<StudioScreen>
                           _sheetTall = false;
                         } else {
                           _sheetExpanded = false;
-                          _sheetUserCollapsed = true;
                         }
                       });
                     }
@@ -3553,7 +3838,7 @@ class _StudioScreenState extends State<StudioScreen>
                           margin: const EdgeInsets.only(bottom: 8),
                           decoration: BoxDecoration(
                             color: _mutedColor.withOpacity(0.35),
-                            borderRadius: BorderRadius.circular(2),
+                            borderRadius: BorderRadius.circular(999),
                           ),
                         ),
                         // Phase 3: ONE row, EXACTLY 5 items — Looks /
@@ -3565,7 +3850,7 @@ class _StudioScreenState extends State<StudioScreen>
                           children: [
                             _railItem(
                               glyph: '\u25D0',
-                              label: 'Looks',
+                              label: 'Photo Looks',
                               selected: false,
                               // Phase 2 (M1/M2): the one preset strip +
                               // the one Enhance live in the Looks sheet.
@@ -3604,82 +3889,38 @@ class _StudioScreenState extends State<StudioScreen>
                             ),
                           ],
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Every tool is labelled — no guessing needed',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            color: _subColor.withOpacity(0.6),
-                          ),
-                        ),
-                        Row(
-                          children: [
-                            const Spacer(),
-                            if (_sheetExpanded)
-                              InkWell(
-                                onTap: () => setState(
-                                    () => _sheetTall = !_sheetTall),
-                                borderRadius: BorderRadius.circular(10),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 5),
-                                  decoration: BoxDecoration(
-                                    color: _sheetTall
-                                        ? _amberTintBg
-                                        : _chipBg,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                      color: _sheetTall
-                                          ? _amberTintBorder
-                                          : _borderColor,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    _sheetTall ? 'Smaller' : 'Larger',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: _sheetTall
-                                          ? _brandNibInk
-                                          : _textColor,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              tooltip: _sheetExpanded
-                                  ? 'Collapse Panel'
-                                  : 'Expand Panel',
-                              icon: Icon(
-                                _sheetExpanded
-                                    ? Icons.keyboard_arrow_down_rounded
-                                    : Icons.keyboard_arrow_up_rounded,
-                                color: _subColor,
-                              ),
-                              onPressed: () => setState(() {
-                                _sheetExpanded = !_sheetExpanded;
-                                _sheetUserCollapsed = !_sheetExpanded;
-                                if (_sheetExpanded && _panelKind == null) {
-                                  _panelKind =
-                                      _panelKindForLayer(_activeLayer) ??
-                                          _StudioPanel.size;
-                                }
-                              }),
-                            ),
-                          ],
-                        ),
                       ],
                     ),
                   ),
                 ),
+                // Option A: layer actions live in the sheet when it is
+                // open (at half/full) — the fixed action bar below the
+                // canvas is gone.
+                if (_sheetExpanded &&
+                    !typingMode &&
+                    layer != null &&
+                    !(layer.locked && layer.isCanvasBackground))
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                    child: _buildSelectedLayerActionBar(layer),
+                  ),
                 if (_sheetExpanded)
                   Expanded(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.fromLTRB(14, 12, 14, 18),
-                      child: _buildPanelContent(),
+                      // Phase E (§7.3): panel crossfade — switching
+                      // Looks→Text→BG fades 200ms easeOutCubic. The
+                      // KeyedSubtree per panel kind is what makes the
+                      // switcher see a new child.
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 200),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeOut,
+                        child: KeyedSubtree(
+                          key: ValueKey(_panelKind),
+                          child: _buildPanelContent(),
+                        ),
+                      ),
                     ),
                   ),
               ],
@@ -3695,12 +3936,14 @@ class _StudioScreenState extends State<StudioScreen>
   void _showPanel(_StudioPanel kind) {
     setState(() {
       if (_panelKind == kind && _sheetExpanded) {
+        // Tapping the active panel's rail item collapses to peek.
         _sheetExpanded = false;
-        _sheetUserCollapsed = true;
+        _sheetTall = false;
       } else {
         _panelKind = kind;
         _sheetExpanded = true;
-        _sheetUserCollapsed = false;
+        // Always open at half — full is only reached by dragging up.
+        _sheetTall = false;
       }
     });
   }
@@ -3731,8 +3974,7 @@ class _StudioScreenState extends State<StudioScreen>
   /// the remover + finish strip flow. With no photo on the canvas, pick
   /// one first (M5 one picker), then run the same flow on it.
   void _onRailBg() {
-    final hasPhoto =
-        _page.layers.any((layer) => layer.type == LayerType.image);
+    final hasPhoto = _page.layers.any((layer) => layer.type == LayerType.image);
     if (hasPhoto) {
       unawaited(_openBgRemoverFlow());
     } else {
@@ -3745,7 +3987,6 @@ class _StudioScreenState extends State<StudioScreen>
     if (!mounted) return;
     if (_targetImageLayer() != null) await _openBgRemoverFlow();
   }
-
 
   // ------------------------------------------------------------------
   // Mockup v3/v4 wiring helpers (coordinator-owned).
@@ -3922,6 +4163,9 @@ class _StudioScreenState extends State<StudioScreen>
           case CreateChoice.scan:
             _openDocumentScannerSheet();
             break;
+          case CreateChoice.paper:
+            _openPaperMaker();
+            break;
         }
       },
       onOpenRecent: (recent) {
@@ -3985,9 +4229,8 @@ class _StudioScreenState extends State<StudioScreen>
       _pageIndex = 0;
       _selectedLayerId = null;
       _panelKind = null;
-      _sheetExpanded = _sheetExpandedOnStudioEntry();
+      _sheetExpanded = false;
       _sheetTall = false;
-      _sheetUserCollapsed = false;
       _clearUndoHistory();
       _compareActive = false;
       _compareOriginalFile = null;
@@ -4003,13 +4246,26 @@ class _StudioScreenState extends State<StudioScreen>
   /// Photo choice: pick a photo and open it as a new project (no AI
   /// tool run — unlike [_openPhotoWithAiTool]).
   Future<void> _openPhotoAsProject() async {
-    final picked = await _picker.pickImage(source: ImageSource.gallery);
+    final picked = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 2048,
+      maxHeight: 2048,
+      imageQuality: 85,
+    );
     if (picked == null) return;
     final permanentPath = await _persistPickedImageOffline(picked.path);
     final bytes = await File(permanentPath).readAsBytes();
-    final decoded = img.decodeImage(bytes);
-    final natW = (decoded?.width ?? 1080).toDouble();
-    final natH = (decoded?.height ?? 1080).toDouble();
+    // L3: dimensions come from the encoded header only (no full-res
+    // decode), and the canvas is capped at 2048 px longest side.
+    final dims = await _imageDimensionsFromBytes(bytes);
+    var natW = dims?.$1 ?? 1080;
+    var natH = dims?.$2 ?? 1080;
+    final longestSide = math.max(natW, natH);
+    if (longestSide > 2048) {
+      final factor = 2048 / longestSide;
+      natW *= factor;
+      natH *= factor;
+    }
     final now = DateTime.now().millisecondsSinceEpoch;
     final layerId = 'img_${DateTime.now().microsecondsSinceEpoch}';
     final fresh = DesignProject(
@@ -4218,7 +4474,6 @@ class _StudioScreenState extends State<StudioScreen>
   /// The eraser model itself arrives on 3 Dec (MI-GAN, ~16 MB,
   /// downloads on first use) — the screen is honest about that.
 
-
   /// Home "Urdu Fonts" tile: pick a font, then open a new project
   /// with a sample text layer in that font.
   Future<void> _openFontPickerForHome() async {
@@ -4279,7 +4534,6 @@ class _StudioScreenState extends State<StudioScreen>
       _panelKind = _StudioPanel.text;
       _sheetExpanded = true;
       _sheetTall = false;
-      _sheetUserCollapsed = false;
       _clearUndoHistory();
       _compareActive = false;
       _compareOriginalFile = null;
@@ -4303,9 +4557,22 @@ class _StudioScreenState extends State<StudioScreen>
           layer.fontFamily = family;
           final urdu = _isUrduFontFamily(family);
           layer.isRtl = urdu;
-          layer.lineHeight = urdu ? 2.3 : 1.35;
+          // Line height comes from the one font table (§2.9).
+          layer.lineHeight = _lineHeightForFont(family);
         });
         _scheduleAutosave();
+      },
+      // "Apply Same Font to All" (moved here from the deleted Quick
+      // Fill full view, 29 Nov 2026): with onApplyToAll set, tapping
+      // a font only selects it; the pinned amber button applies it
+      // to every text layer on the page.
+      applyToAllLabel: 'Apply to All Text',
+      onApplyToAll: (family) async {
+        await _applyFontToAllTextLayers(
+          family,
+          layer.fontWeight,
+          _lineHeightForFont(family),
+        );
       },
       // Phase 2 (M4): the one picker owns installing too.
       onInstallTap: () => unawaited(_openFontsLibrarySheet()),
@@ -4339,11 +4606,13 @@ class _StudioScreenState extends State<StudioScreen>
       isScrollControlled: true,
       backgroundColor: _panelBg,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) => SafeArea(
         child: SizedBox(
-          height: MediaQuery.of(ctx).size.height * 0.85,
+          // Option A: modals open at 50% (M3 cap) so the canvas keeps
+          // ~35% of the screen instead of ~5%.
+          height: MediaQuery.of(ctx).size.height * 0.50,
           child: AddPanel(
             cutoutBytes: cutoutBytes,
             onAddSticker: (data) {
@@ -4398,10 +4667,8 @@ class _StudioScreenState extends State<StudioScreen>
       fontSize: 56,
       isRtl: true,
       lineHeight: 2.3,
-      textColor:
-          style.name == 'Gold' ? const Color(0xFFD4A017) : null,
-      shadowColor:
-          style.is3d ? const Color(0xFF92400E) : null,
+      textColor: style.name == 'Gold' ? const Color(0xFFD4A017) : null,
+      shadowColor: style.is3d ? const Color(0xFF92400E) : null,
       shadowBlur: 2,
       shadowOffsetX: style.is3d ? 3 : 0,
       shadowOffsetY: style.is3d ? 3 : 0,
@@ -4470,7 +4737,12 @@ class _StudioScreenState extends State<StudioScreen>
   /// "Make your own sticker": pick a photo, run the ML Kit BG remover,
   /// then reopen the Add panel with the cutout under My stickers.
   Future<void> _makeCutoutForStickers() async {
-    final picked = await _picker.pickImage(source: ImageSource.gallery);
+    final picked = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 2048,
+      maxHeight: 2048,
+      imageQuality: 85,
+    );
     if (picked == null) return;
     final result = await removeBackgroundOffline(picked.path);
     if (!mounted) return;
@@ -4512,11 +4784,13 @@ class _StudioScreenState extends State<StudioScreen>
       isScrollControlled: true,
       backgroundColor: _panelBg,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) => SafeArea(
         child: SizedBox(
-          height: MediaQuery.of(ctx).size.height * 0.85,
+          // Option A: modals open at 50% (M3 cap) so the canvas keeps
+          // ~35% of the screen instead of ~5%.
+          height: MediaQuery.of(ctx).size.height * 0.50,
           child: DrawPanel(
             // Phase 2 integration: the panel edits the project's stored
             // strokes (initialStrokes) and reports them back; the studio
@@ -4631,58 +4905,6 @@ class _StudioScreenState extends State<StudioScreen>
   /// Context toolbar actions (mockup screen ⑲).
   /// Plain strings: text 'font'/'size'/'colour'/'bold'; photo 'crop'/
   /// 'filter'/'bg_remove'; 'duplicate'/'lock'/'delete'.
-  void _handleContextAction(String action) {
-    final layer = _activeLayer;
-    if (layer == null) return;
-    switch (action) {
-      case 'font':
-        if (layer.type == LayerType.text) {
-          unawaited(_openFontPickerForLayer(layer));
-        }
-        break;
-      case 'size':
-        _showPanel(_StudioPanel.text);
-        break;
-      case 'colour':
-        _showPanel(_StudioPanel.text);
-        break;
-      case 'bold':
-        if (layer.type == LayerType.text) {
-          _pushUndoSnapshot(label: 'Toggle bold');
-          setState(() {
-            layer.fontWeight = layer.fontWeight >= 680 ? 400 : 700;
-          });
-          _scheduleAutosave();
-        }
-        break;
-      case 'crop':
-        if (layer.type == LayerType.image) {
-          unawaited(_cropSelectedImage(layer));
-        }
-        break;
-      case 'filter':
-        // Phase 2 (M1/M2): the one Enhance lives in the Looks sheet.
-        unawaited(_openLooksSheet());
-        break;
-      case 'bg_remove':
-        // Phase 2 (M3): the context toolbar runs the SAME BG flow as
-        // the rail BG button (remover + finish strip).
-        unawaited(_openBgRemoverFlow());
-        break;
-      case 'duplicate':
-        _duplicateSelectedLayer();
-        break;
-      case 'lock':
-        _pushUndoSnapshot(label: layer.locked ? 'Unlock layer' : 'Lock layer');
-        setState(() => layer.locked = !layer.locked);
-        _scheduleAutosave();
-        break;
-      case 'delete':
-        unawaited(_deleteSelectedLayer());
-        break;
-    }
-  }
-
   /// More sheet "Styles": one-tap Styles panel (mockup screen ㉒).
   Future<void> _openStylesPanel() async {
     await showModalBottomSheet<void>(
@@ -4690,7 +4912,7 @@ class _StudioScreenState extends State<StudioScreen>
       isScrollControlled: true,
       backgroundColor: _panelBg,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -4716,34 +4938,47 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
-  /// Applies a style to the current project: accent colour on every
-  /// text layer, heading font only on layers whose text has no Urdu
-  /// script (Latin display fonts cannot render Nastaliq). Also
+  /// Applies a style to the SELECTED text layer only (Huzaifa's
+  /// decision, 29 Nov): accent colour + heading font (Latin display
+  /// fonts only on layers whose text has no Urdu script). Also
   /// remembered as the pending style for the next text layer added.
   void _applyStyleToProject(StylePreset preset) {
     _pendingStylePreset = preset;
+    final layer = _activeLayer;
+    if (layer == null || layer.type != LayerType.text) return;
     _pushUndoSnapshot(label: 'Apply style ${preset.name}');
     setState(() {
-      for (final layer in _page.layers) {
-        if (layer.type != LayerType.text) continue;
-        layer.textColor = preset.accent;
-        if (!_containsUrdu(layer.text)) {
-          layer.fontFamily = preset.headingFontFamily;
-          layer.lineHeight = 1.35;
-        }
+      layer.textColor = preset.accent;
+      if (!_containsUrdu(layer.text)) {
+        layer.fontFamily = preset.headingFontFamily;
+        layer.lineHeight = 1.35;
       }
     });
     _scheduleAutosave();
+    // Phase E (§7.3 undo toast): applying a style is one tap with no
+    // preview — offer Undo for 2.5 s so a wrong tap is one tap to fix.
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Style applied: ${preset.name}')),
+      SnackBar(
+        content: Text('Style applied: ${preset.name}'),
+        duration: const Duration(milliseconds: 2500),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: _undoCanvas,
+        ),
+      ),
     );
   }
 
-  /// True when [text] contains any Arabic-script codepoint (U+0600–U+06FF).
+  /// True when [text] contains any Urdu / Arabic-script character
+  /// (basic Arabic block, Arabic Supplement, presentation forms).
+  /// One definition: auto direction and style presets both use it.
   bool _containsUrdu(String text) {
-    return text.runes.any((r) => r >= 0x0600 && r <= 0x06FF);
+    return text.runes.any((r) =>
+        (r >= 0x0600 && r <= 0x06FF) ||
+        (r >= 0x0750 && r <= 0x077F) ||
+        (r >= 0xFB50 && r <= 0xFDFF) ||
+        (r >= 0xFE70 && r <= 0xFEFF));
   }
-
 
   /// More sheet "Edit history": Versions (mockup screen ㉗). The stack
   /// is session-only (the `.qalamix.json` schema has no history field).
@@ -4868,18 +5103,23 @@ class _StudioScreenState extends State<StudioScreen>
         _scheduleAutosave();
       },
       onEnhanceChanged: (mode, amount) {
-        // Live preview choice only — the engine runs on Apply.
-        setState(() => _enhanceChoice = (mode, amount));
+        // Live preview choice only — the engine runs on Apply. The
+        // sheet owns its own preview state; the studio just remembers
+        // the choice, so no setState (and no five-tab rebuild) per tick.
+        _enhanceChoice = (mode, amount);
       },
       // Shows the Apply button; runs the real baked Enhance.
       onApplyEnhance: (mode, amount) async {
         await _applyEnhance(layer);
       },
       onAdjustChanged: (values) {
-        setState(() {
-          _adjustValues = values;
-          layer.filters = AdjustPanel.toFilterSettings(values);
-        });
+        // L1: brightness/contrast/saturate ticks used to setState the
+        // whole studio (all five tabs) on every tick. Now the layer
+        // mutates and only the canvas repaints, via the tick notifier;
+        // the sheet updates its own badges through its local setState.
+        _adjustValues = values;
+        layer.filters = AdjustPanel.toFilterSettings(values);
+        _canvasRepaintTick.value++;
         _scheduleAutosave();
       },
       onReset: () {
@@ -4899,8 +5139,7 @@ class _StudioScreenState extends State<StudioScreen>
       // Save-as-Look (plan R5): writes the file; the sheet reloads its
       // Saved list afterwards.
       onSaveLook: (name) async {
-        final safe =
-            name.trim().replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+        final safe = name.trim().replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
         if (safe.isEmpty) return;
         await QalamixFlagStore.write(
           'qalamix_look_$safe.json',
@@ -4950,9 +5189,8 @@ class _StudioScreenState extends State<StudioScreen>
     final result = await removeBackgroundOffline(srcPath);
     _scheduleHideSaveHud(0);
     if (!mounted) return;
-    final failed = result == null ||
-        result.noPersonDetected ||
-        result.pngBytes == null;
+    final failed =
+        result == null || result.noPersonDetected || result.pngBytes == null;
     await Navigator.of(context).push(
       QalamixPageRoute(
         page: BgRemoverFlow(
@@ -4974,8 +5212,7 @@ class _StudioScreenState extends State<StudioScreen>
             Navigator.of(context).pop();
             unawaited(_openBgRemoverFlow());
           },
-          backgroundFinishBuilder: (ctx, cutoutBytes) =>
-              BackgroundFinishStrip(
+          backgroundFinishBuilder: (ctx, cutoutBytes) => BackgroundFinishStrip(
             cutoutBytes: cutoutBytes,
             initialFinish: _bgFinish,
             onFinishChanged: (finish) {
@@ -5069,14 +5306,16 @@ class _StudioScreenState extends State<StudioScreen>
       isScrollControlled: true,
       backgroundColor: _panelBg,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
           child: BeforeAfterShareCard(
-            before: Image.memory(beforeBytes, fit: BoxFit.cover),
-            after: Image.memory(afterBytes, fit: BoxFit.cover),
+            before:
+                Image.memory(beforeBytes, fit: BoxFit.cover, cacheWidth: 1080),
+            after:
+                Image.memory(afterBytes, fit: BoxFit.cover, cacheWidth: 1080),
             onShare: () {
               Navigator.of(context).pop();
               unawaited(Share.shareXFiles(
@@ -5104,7 +5343,7 @@ class _StudioScreenState extends State<StudioScreen>
       isScrollControlled: true,
       backgroundColor: _panelBg,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) => SafeArea(
         child: BatchEditSheet(
@@ -5185,16 +5424,11 @@ class _StudioScreenState extends State<StudioScreen>
         page.height = dims.$2;
         for (final layer in page.layers) {
           if (layer.isCanvasBackground) continue;
-          layer.width =
-              layer.width.clamp(16.0, dims.$1 * 3).toDouble();
-          layer.height =
-              layer.height.clamp(16.0, dims.$2 * 3).toDouble();
-          layer.x = layer.x
-              .clamp(-(layer.width - 24), dims.$1 - 24)
-              .toDouble();
-          layer.y = layer.y
-              .clamp(-(layer.height - 24), dims.$2 - 24)
-              .toDouble();
+          layer.width = layer.width.clamp(16.0, dims.$1 * 3).toDouble();
+          layer.height = layer.height.clamp(16.0, dims.$2 * 3).toDouble();
+          layer.x = layer.x.clamp(-(layer.width - 24), dims.$1 - 24).toDouble();
+          layer.y =
+              layer.y.clamp(-(layer.height - 24), dims.$2 - 24).toDouble();
         }
       }
     }
@@ -5284,7 +5518,6 @@ class _StudioScreenState extends State<StudioScreen>
     return null;
   }
 
-
   /// Templates tab: card tap opens the detail screen (mockup screen ⑦)
   /// with the sticky "Use this template" button. PRO templates show
   /// the paywall first — none of the 12 placeholders is PRO yet, so
@@ -5301,8 +5534,7 @@ class _StudioScreenState extends State<StudioScreen>
       accent: template.accent,
       urduText: template.urduWord ?? 'قلمکس',
       related: qalamixTemplates
-          .where((t) =>
-              t.id != template.id && t.category == template.category)
+          .where((t) => t.id != template.id && t.category == template.category)
           .take(4)
           .map((t) => TemplateDetailData(
                 id: t.id,
@@ -5355,76 +5587,81 @@ class _StudioScreenState extends State<StudioScreen>
   }) {
     final color = selected ? _accentText : _subColor;
     return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          decoration: BoxDecoration(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? _amber
-                          : (_isDark
-                              ? const Color(0xFF1C1917)
-                              : const Color(0xFFFFF7ED)),
-                      borderRadius: BorderRadius.circular(13),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      glyph,
-                      style: TextStyle(
-                        fontSize: 17,
-                        color: selected ? Colors.white : _textColor,
+      // Phase E (§7.3 press scale): the rail item scales 1.0→0.95 on
+      // press. SpringScale has no onTap here — the InkWell still owns
+      // the tap; the scale is press feedback only.
+      child: SpringScale(
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? _amber
+                            : (_isDark
+                                ? const Color(0xFF1C1917)
+                                : const Color(0xFFFFF7ED)),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        glyph,
+                        style: TextStyle(
+                          fontSize: 17,
+                          color: selected ? Colors.white : _textColor,
+                        ),
                       ),
                     ),
-                  ),
-                  if (badge != null)
-                    Positioned(
-                      right: -8,
-                      top: -6,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 4, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: _amber,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          badge,
-                          style: const TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF1C1917),
+                    if (badge != null)
+                      Positioned(
+                        right: -8,
+                        top: -6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 4, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: _amber,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            badge,
+                            style: const TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF1C1917),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                  color: color,
+                  ],
                 ),
-              ),
-            ],
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                    color: color,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -5492,7 +5729,8 @@ class _StudioScreenState extends State<StudioScreen>
 
   /// Phase 3: the Advanced panel — Photo extras (White BG + the four
   /// portrait sliders, the working parts of old Tab 2) + the overlay
-  /// / transform controls (old Tab 1) + the Selective Edits entry.
+  /// / transform controls (old Tab 1). Selective Edits is NOT here any
+  /// more (Fix #4): it lives only behind More → Advanced.
   Widget _buildAdvancedContent(DesignLayer? layer) {
     final targetImg = _resolvePhotoTarget(layer);
     return Column(
@@ -5504,27 +5742,17 @@ class _StudioScreenState extends State<StudioScreen>
           const SizedBox(height: 14),
         ],
         _buildOverlayContent(layer),
-        const SizedBox(height: 14),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.tune_rounded, color: _accentText),
-          title: const Text('Selective edits',
-              style: TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: const Text('Control points for brightness, contrast, saturation'),
-          trailing: Icon(Icons.chevron_right_rounded, color: _subColor),
-          onTap: () => unawaited(_openSelectiveEditsSheet()),
-        ),
       ],
     );
   }
 
-  /// Phase 3 (Advanced): Selective edits. The panel’s sliders
-  /// genuinely apply to the photo — whole-photo, the same grade its
-  /// preview shows — via SelectiveValues.toFilterSettings(); the
-  /// control points are stored for the 3 Dec masked engine. The
-  /// Subject chip only records the mask kind: applying edits inside
-  /// a subject mask needs the same 3 Dec engine work (see
-  /// selective_edits.dart).
+  /// Selective edits — reachable ONLY from More → Advanced (Fix #4).
+  /// The panel's sliders genuinely apply to the photo — whole-photo,
+  /// the same grade its preview shows — via
+  /// SelectiveValues.toFilterSettings(); the control points are stored
+  /// for the 3 Dec masked engine. There is NO mask chip any more: no
+  /// mask is ever computed, so nothing here may claim a masked edit
+  /// applied (see selective_edits.dart).
   Future<void> _openSelectiveEditsSheet() async {
     final targetImg = _resolvePhotoTarget(_activeLayer);
     if (targetImg == null) {
@@ -5547,7 +5775,7 @@ class _StudioScreenState extends State<StudioScreen>
       isScrollControlled: true,
       backgroundColor: _panelBg,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) => SafeArea(
         child: SingleChildScrollView(
@@ -5556,7 +5784,6 @@ class _StudioScreenState extends State<StudioScreen>
             imageBytes: bytes,
             initialPoints: _selectivePoints,
             initialValues: _selectiveValues,
-            initialMask: _selectiveMask,
             onMaskChanged: (points) => _selectivePoints = points,
             onValuesChanged: (values) {
               _selectiveValues = values;
@@ -5571,7 +5798,6 @@ class _StudioScreenState extends State<StudioScreen>
               });
               _scheduleAutosave();
             },
-            onQuickMaskSelected: (kind) => _selectiveMask = kind,
           ),
         ),
       ),
@@ -5660,9 +5886,8 @@ class _StudioScreenState extends State<StudioScreen>
                       decoration: BoxDecoration(
                         color: isSel ? _amberTintBg : _chipBg,
                         borderRadius: BorderRadius.circular(8),
-                        border: isSel
-                            ? Border.all(color: _amberTintBorder)
-                            : null,
+                        border:
+                            isSel ? Border.all(color: _amberTintBorder) : null,
                       ),
                       child: Icon(typeIcon,
                           size: 16, color: isSel ? _accentText : _subColor),
@@ -5736,7 +5961,6 @@ class _StudioScreenState extends State<StudioScreen>
   /// picker (M4), size, colour, alignment, Roman→Urdu live
   /// conversion, highlight/stroke, plus the Styles row (M10).
   Widget _buildTextContent(DesignLayer layer) {
-    final fontItems = _availableTextFontOptions();
     final strokePalette = <Color>[
       const Color(0xFF000000),
       const Color(0xFFFFFFFF),
@@ -5755,73 +5979,52 @@ class _StudioScreenState extends State<StudioScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Phase 3 (M10): Styles live one tap from the text tools —
-        // not buried in More.
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('Styles',
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: _subColor)),
-            TextButton.icon(
-              style: TextButton.styleFrom(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              onPressed: () => unawaited(_openStylesPanel()),
-              icon: Icon(Icons.style_outlined,
-                  size: 15, color: _accentText),
-              label: Text('Apply a style',
-                  style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: _accentText)),
-            ),
-          ],
+        // New Text panel (deep research §7): 6 sections, Text open by
+        // default. The Roman→Urdu panel is the ONE editor — the old
+        // second plain field is gone.
+        _textSectionHeader(
+          index: 0,
+          title: 'Text',
+          value: layer.text.isEmpty
+              ? 'Empty'
+              : (layer.text.length > 18
+                  ? '${layer.text.substring(0, 18)}…'
+                  : layer.text),
         ),
-        const SizedBox(height: 10),
-        // Mockup Roman→Urdu live conversion (3-way toggle: Roman /
-        // Urdu / English). In Roman mode the panel reports converted
-        // Urdu text; the layer switches to Nastaliq (line-height 2.3,
-        // Nastaliq-safe) when Urdu is produced. The plain field below
-        // stays as the direct editor and mirrors the converted text.
-        RomanUrduTextPanel(
-          key: ValueKey('ru_${layer.id}'),
-          initialText: layer.text,
-          initialScript: layer.isRtl
-              ? RomanUrduScript.urdu
-              : RomanUrduScript.english,
-          onTextChanged: (text, script) {
-            setState(() {
-              layer.text = text;
-              layer.isRtl = script == 'urdu';
-              if (script == 'urdu' &&
-                  layer.fontFamily != 'NotoNastaliqUrdu') {
-                layer.fontFamily = 'NotoNastaliqUrdu';
-                layer.lineHeight = 2.3;
-              }
-              _textController.text = text;
-            });
-            _scheduleAutosave();
-          },
-        ),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _textController,
-          textDirection: layer.isRtl ? TextDirection.rtl : TextDirection.ltr,
-          minLines: 1,
-          maxLines: null,
-          enableInteractiveSelection: true,
-          style: const TextStyle(fontSize: 16, height: 1.45),
-          decoration: InputDecoration(
-            labelText: 'Edit Text (Urdu / English)',
-            suffixIcon: IconButton(
-              tooltip: 'Copy text',
-              icon: const Icon(Icons.copy_rounded, size: 19),
+        if (_openTextSections.contains(0)) ...[
+          // Roman→Urdu live conversion (3-way toggle: Roman / Urdu /
+          // English). In Roman mode the panel reports converted Urdu
+          // text; the layer switches to Nastaliq when Urdu is produced.
+          // Direction is auto: Urdu written -> right/RTL, English ->
+          // left/LTR (Huzaifa's decision, 29 Nov).
+          RomanUrduTextPanel(
+            key: ValueKey('ru_${layer.id}'),
+            initialText: layer.text,
+            initialScript:
+                layer.isRtl ? RomanUrduScript.urdu : RomanUrduScript.english,
+            onTextChanged: (text, script) {
+              setState(() {
+                layer.text = text;
+                final urduWritten = _containsUrdu(text);
+                layer.isRtl = script == 'urdu' || urduWritten;
+                if (layer.isRtl && layer.fontFamily != 'NotoNastaliqUrdu') {
+                  layer.fontFamily = 'NotoNastaliqUrdu';
+                  layer.lineHeight = _lineHeightForFont('NotoNastaliqUrdu');
+                }
+                // Letter Space breaks Urdu joins: force 0 for RTL.
+                if (layer.isRtl) layer.letterSpacing = 0;
+                _textController.text = text;
+              });
+              _scheduleAutosave();
+            },
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 48,
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                  side: BorderSide(color: _borderColor)),
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: layer.text));
                 if (!mounted) return;
@@ -5833,482 +6036,549 @@ class _StudioScreenState extends State<StudioScreen>
                   ),
                 );
               },
+              icon: const Icon(Icons.copy_rounded, size: 19),
+              label: const Text('Copy text'),
             ),
-          ),
-          onChanged: (val) {
-            setState(() => layer.text = val);
-            _scheduleAutosave();
-          },
-        ),
-        const SizedBox(height: 10),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('Font Family (${fontItems.length})',
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: _subColor)),
-            TextButton.icon(
-              style: TextButton.styleFrom(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              onPressed: () => _openFontPickerForLayer(layer),
-              icon: Icon(Icons.font_download_outlined,
-                  size: 15, color: _accentText),
-              label: Text('Font Picker',
-                  style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: _accentText)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            ...fontItems.map((f) {
-            return _choicePill(
-              label: f.$2,
-              fontFamily: f.$1,
-              selected: layer.fontFamily == f.$1,
-              onTap: () {
-                setState(() {
-                  layer.fontFamily = f.$1;
-                  layer.isRtl = f.$3;
-                  layer.lineHeight = f.$4;
-                  if (f.$1 == 'IBMPlexSansArabicSemiBold')
-                    layer.fontWeight = 600;
-                });
-                _scheduleAutosave();
-              },
-            );
-          }),
-          _choicePill(
-            label: '+ Install .TTF',
-            selected: false,
-            // Phase 2 (M4): install lives in the ONE picker now.
-            onTap: () => unawaited(_openFontPickerForLayer(layer)),
           ),
         ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            _choicePill(
-              label: 'Regular',
-              selected: layer.fontWeight < 550,
-              onTap: () {
-                setState(() => layer.fontWeight = 400);
-                _scheduleAutosave();
-              },
-            ),
-            const SizedBox(width: 8),
-            _choicePill(
-              label: 'SemiBold',
-              selected: layer.fontWeight >= 550 && layer.fontWeight < 680,
-              onTap: () {
-                setState(() => layer.fontWeight = 600);
-                _scheduleAutosave();
-              },
-            ),
-            const SizedBox(width: 8),
-            _choicePill(
-              label: 'Bold',
-              selected: layer.fontWeight >= 680,
-              onTap: () {
-                setState(() => layer.fontWeight = 700);
-                _scheduleAutosave();
-              },
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        _sliderRow(
-          'Text Scale',
-          layer.fontSize,
-          12,
-          200,
-          (v) => setState(() => layer.fontSize = v),
-          onChangeEnd: (_) => _scheduleAutosave(),
-        ),
-        _sliderRow(
-          'Letter Space',
-          layer.letterSpacing,
-          -2,
-          24,
-          (v) => setState(() => layer.letterSpacing = v),
-          onChangeEnd: (_) => _scheduleAutosave(),
-        ),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: _borderColor)),
-                onPressed: () {
-                  setState(() => layer.fontSize =
-                      (layer.fontSize - 6).clamp(12.0, 200.0));
-                  _scheduleAutosave();
-                },
-                child: const Text('A− Smaller'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: _borderColor)),
-                onPressed: () {
-                  setState(() => layer.fontSize =
-                      (layer.fontSize + 6).clamp(12.0, 200.0));
-                  _scheduleAutosave();
-                },
-                child: const Text('A+ Larger'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text('Text Alignment',
-            style: TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            Expanded(
-              child: _textAlignBtn(
-                Icons.format_align_left_rounded,
-                'Left',
-                (layer.textAlign ??
-                        (layer.isRtl ? TextAlign.right : TextAlign.left)) ==
-                    TextAlign.left,
-                () {
-                  setState(() => layer.textAlign = TextAlign.left);
-                  _scheduleAutosave();
-                },
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _textAlignBtn(
-                Icons.format_align_center_rounded,
-                'Center',
-                layer.textAlign == TextAlign.center,
-                () {
-                  setState(() => layer.textAlign = TextAlign.center);
-                  _scheduleAutosave();
-                },
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _textAlignBtn(
-                Icons.format_align_right_rounded,
-                'Right',
-                (layer.textAlign ??
-                        (layer.isRtl ? TextAlign.right : TextAlign.left)) ==
-                    TextAlign.right,
-                () {
-                  setState(() => layer.textAlign = TextAlign.right);
-                  _scheduleAutosave();
-                },
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _textAlignBtn(
-                Icons.format_align_justify_rounded,
-                'Justify',
-                layer.textAlign == TextAlign.justify,
-                () {
-                  setState(() => layer.textAlign = TextAlign.justify);
-                  _scheduleAutosave();
-                },
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Text('Script Direction:',
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: _subColor)),
-            const SizedBox(width: 8),
-            _choicePill(
-              label: 'RTL (Urdu/Arabic)',
-              selected: layer.isRtl,
-              onTap: () {
-                setState(() {
-                  layer.isRtl = true;
-                  layer.textAlign ??= TextAlign.right;
-                });
-                _scheduleAutosave();
-              },
-            ),
-            const SizedBox(width: 6),
-            _choicePill(
-              label: 'LTR (English)',
-              selected: !layer.isRtl,
-              onTap: () {
-                setState(() {
-                  layer.isRtl = false;
-                  layer.textAlign ??= TextAlign.left;
-                });
-                _scheduleAutosave();
-              },
-            ),
-          ],
-        ),
         const SizedBox(height: 10),
-        Text('Text Color',
-            style: TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 10,
-          children: [
-            const Color(0xFFFFFFFF),
-            _amber,
-            const Color(0xFF0F172A),
-            const Color(0xFF10B981),
-            const Color(0xFFE11D48),
-            const Color(0xFF2563EB),
-          ].map((c) {
-            final sel = layer.textColor.value == c.value;
-            return GestureDetector(
-              onTap: () {
-                setState(() => layer.textColor = c);
-                _scheduleAutosave();
-              },
-              child: Container(
-                width: 30,
-                height: 30,
-                margin: const EdgeInsets.all(5),
-                decoration: BoxDecoration(
-                  color: c,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: sel ? _amber : _borderColor,
-                    width: sel ? 3 : 1.2,
+        _textSectionHeader(
+          index: 1,
+          title: 'Font',
+          value: _fontLabelFor(layer.fontFamily),
+        ),
+        if (_openTextSections.contains(1)) ...[
+          SizedBox(
+            height: 48,
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                  side: BorderSide(color: _borderColor)),
+              onPressed: () => _openFontPickerForLayer(layer),
+              icon: Icon(Icons.font_download_outlined,
+                  size: 19, color: _accentText),
+              label: const Text('Change Font'),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _choicePill(
+                  label: 'Regular',
+                  selected: layer.fontWeight < 550,
+                  onTap: () {
+                    setState(() => layer.fontWeight = 400);
+                    _scheduleAutosave();
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _choicePill(
+                  label: 'SemiBold',
+                  selected: layer.fontWeight >= 550 && layer.fontWeight < 680,
+                  onTap: () {
+                    setState(() => layer.fontWeight = 600);
+                    _scheduleAutosave();
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _choicePill(
+                  label: 'Bold',
+                  selected: layer.fontWeight >= 680,
+                  onTap: () {
+                    setState(() => layer.fontWeight = 700);
+                    _scheduleAutosave();
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // Phase 3 (M10): Styles live one tap from the text tools —
+          // not buried in More. Applies to the SELECTED layer only.
+          SizedBox(
+            height: 48,
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                  side: BorderSide(color: _borderColor)),
+              onPressed: () => unawaited(_openStylesPanel()),
+              icon: Icon(Icons.style_outlined, size: 19, color: _accentText),
+              label: const Text('Text Styles'),
+            ),
+          ),
+        ],
+        _textSectionHeader(
+          index: 2,
+          title: 'Size',
+          value: '${layer.fontSize.round()} pt',
+        ),
+        if (_openTextSections.contains(2)) ...[
+          // Stepper: A− [ 56 ] A+ — step ±2 below 40pt, ±6 above.
+          SizedBox(
+            height: 48,
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                        side: BorderSide(color: _borderColor)),
+                    onPressed: () {
+                      final step = layer.fontSize < 40 ? 2.0 : 6.0;
+                      setState(() => layer.fontSize =
+                          (layer.fontSize - step).clamp(12.0, 200.0));
+                      _scheduleAutosave();
+                    },
+                    child: const Text('A−'),
                   ),
                 ),
-              ),
-            );
-          }).toList(),
-        ),
-        const SizedBox(height: 10),
-        Text('Text Highlight Box',
-            style: TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 10,
-          children: [
-            Colors.transparent,
-            const Color(0xCC000000),
-            const Color(0xE6FFFFFF),
-            _amber,
-            const Color(0xFF047857),
-            const Color(0xFFB91C1C),
-          ].map((c) {
-            final sel = layer.textBgColor.value == c.value;
-            return GestureDetector(
-              onTap: () {
-                setState(() => layer.textBgColor = c);
-                _scheduleAutosave();
-              },
-              child: Container(
-                width: 30,
-                height: 30,
-                margin: const EdgeInsets.all(5),
-                decoration: BoxDecoration(
-                  color: c == Colors.transparent ? _chipBg : c,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                      color: sel ? _amber : _borderColor,
-                      width: sel ? 3 : 1.2),
+                SizedBox(
+                  width: 64,
+                  child: Text(
+                    '${layer.fontSize.round()} pt',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: _textColor),
+                  ),
                 ),
+                Expanded(
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                        side: BorderSide(color: _borderColor)),
+                    onPressed: () {
+                      final step = layer.fontSize < 40 ? 2.0 : 6.0;
+                      setState(() => layer.fontSize =
+                          (layer.fontSize + step).clamp(12.0, 200.0));
+                      _scheduleAutosave();
+                    },
+                    child: const Text('A+'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          // Presets S/M/L/XL, scaled by canvas width / 1080.
+          Row(
+            children: [
+              Expanded(
+                child: _choicePill(
+                  label: 'S',
+                  selected:
+                      (layer.fontSize / (_page.width / 1080)).round() == 36,
+                  onTap: () {
+                    setState(() => layer.fontSize =
+                        (36 * (_page.width / 1080)).clamp(12.0, 200.0));
+                    _scheduleAutosave();
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _choicePill(
+                  label: 'M',
+                  selected:
+                      (layer.fontSize / (_page.width / 1080)).round() == 56,
+                  onTap: () {
+                    setState(() => layer.fontSize =
+                        (56 * (_page.width / 1080)).clamp(12.0, 200.0));
+                    _scheduleAutosave();
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _choicePill(
+                  label: 'L',
+                  selected:
+                      (layer.fontSize / (_page.width / 1080)).round() == 80,
+                  onTap: () {
+                    setState(() => layer.fontSize =
+                        (80 * (_page.width / 1080)).clamp(12.0, 200.0));
+                    _scheduleAutosave();
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _choicePill(
+                  label: 'XL',
+                  selected:
+                      (layer.fontSize / (_page.width / 1080)).round() == 120,
+                  onTap: () {
+                    setState(() => layer.fontSize =
+                        (120 * (_page.width / 1080)).clamp(12.0, 200.0));
+                    _scheduleAutosave();
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          _SliderRow(
+            'Size',
+            layer.fontSize,
+            12,
+            120,
+            (v) => _liveLayerChange(() => layer.fontSize = v),
+            onChangeEnd: (_) => _endLiveLayerChange(),
+            allowCustomInput: true,
+            inputMin: 12,
+            inputMax: 200,
+            numberBoxKey: ValueKey('num_Size_${_selectedLayerId ?? 'page'}'),
+            detents: <double>[36, 56, 80, 120]
+                .map((s) =>
+                    (s * (_page.width / 1080)).clamp(12.0, 120.0).toDouble())
+                .toList(),
+          ),
+          // Letter Space breaks Urdu joins: LTR layers only.
+          if (!layer.isRtl)
+            _SliderRow(
+              'Letter Space',
+              layer.letterSpacing,
+              -2,
+              24,
+              (v) => _liveLayerChange(() => layer.letterSpacing = v),
+              onChangeEnd: (_) => _endLiveLayerChange(),
+              detents: const <double>[0],
+            ),
+        ],
+        _textSectionHeader(
+          index: 3,
+          title: 'Align & Direction',
+          value: '${_alignLabel(layer)} · ${layer.isRtl ? 'RTL' : 'LTR'}',
+        ),
+        if (_openTextSections.contains(3)) ...[
+          Row(
+            children: [
+              Expanded(
+                child: _textAlignBtn(
+                  Icons.format_align_left_rounded,
+                  'Left',
+                  (layer.textAlign ??
+                          (layer.isRtl ? TextAlign.right : TextAlign.left)) ==
+                      TextAlign.left,
+                  () {
+                    setState(() => layer.textAlign = TextAlign.left);
+                    _scheduleAutosave();
+                  },
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _textAlignBtn(
+                  Icons.format_align_center_rounded,
+                  'Centre',
+                  layer.textAlign == TextAlign.center,
+                  () {
+                    setState(() => layer.textAlign = TextAlign.center);
+                    _scheduleAutosave();
+                  },
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _textAlignBtn(
+                  Icons.format_align_right_rounded,
+                  'Right',
+                  (layer.textAlign ??
+                          (layer.isRtl ? TextAlign.right : TextAlign.left)) ==
+                      TextAlign.right,
+                  () {
+                    setState(() => layer.textAlign = TextAlign.right);
+                    _scheduleAutosave();
+                  },
+                ),
+              ),
+              // Justify is hidden for RTL (it stretches Urdu joins).
+              if (!layer.isRtl) ...[
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _textAlignBtn(
+                    Icons.format_align_justify_rounded,
+                    'Justify',
+                    layer.textAlign == TextAlign.justify,
+                    () {
+                      setState(() => layer.textAlign = TextAlign.justify);
+                      _scheduleAutosave();
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Icon(Icons.auto_awesome_rounded, size: 16, color: _subColor),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  layer.isRtl
+                      ? 'Direction: Right to left (auto — Urdu detected)'
+                      : 'Direction: Left to right (auto)',
+                  style: TextStyle(fontSize: 12.5, color: _subColor),
+                ),
+              ),
+            ],
+          ),
+        ],
+        _textSectionHeader(
+          index: 4,
+          title: 'Colour',
+          value: _textColorName(layer.textColor),
+        ),
+        if (_openTextSections.contains(4)) ...[
+          Text('Text',
+              style: TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 0,
+            children: [
+              const Color(0xFFFFFFFF),
+              _amber,
+              const Color(0xFF0F172A),
+              const Color(0xFF10B981),
+              const Color(0xFFE11D48),
+              const Color(0xFF2563EB),
+            ].map((c) {
+              return _textSwatch(
+                color: c,
+                selected: layer.textColor.value == c.value,
+                onTap: () {
+                  setState(() => layer.textColor = c);
+                  _scheduleAutosave();
+                },
+              );
+            }).toList(),
+          ),
+          SizedBox(
+            height: 48,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                alignment: Alignment.centerLeft,
+              ),
+              onPressed: () =>
+                  setState(() => _textColorMoreOpen = !_textColorMoreOpen),
+              icon: Icon(
+                _textColorMoreOpen
+                    ? Icons.keyboard_arrow_up_rounded
+                    : Icons.keyboard_arrow_down_rounded,
+                size: 19,
+                color: _accentText,
+              ),
+              label: Text(
+                _textColorMoreOpen ? 'Fewer colours' : 'More colours',
+                style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: _accentText),
+              ),
+            ),
+          ),
+          if (_textColorMoreOpen)
+            Wrap(
+              spacing: 0,
+              children: [
+                const Color(0xFFF472B6),
+                const Color(0xFF8B5CF6),
+                const Color(0xFFF97316),
+                const Color(0xFF14B8A6),
+                const Color(0xFF78350F),
+                const Color(0xFF64748B),
+              ].map((c) {
+                return _textSwatch(
+                  color: c,
+                  selected: layer.textColor.value == c.value,
+                  onTap: () {
+                    setState(() => layer.textColor = c);
+                    _scheduleAutosave();
+                  },
+                );
+              }).toList(),
+            ),
+          const SizedBox(height: 6),
+          Text('Highlight',
+              style: TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 0,
+            children: [
+              Colors.transparent,
+              const Color(0xCC000000),
+              const Color(0xE6FFFFFF),
+              _amber,
+              const Color(0xFF047857),
+              const Color(0xFFB91C1C),
+            ].map((c) {
+              return _textSwatch(
+                color: c == Colors.transparent ? _chipBg : c,
+                selected: layer.textBgColor.value == c.value,
+                onTap: () {
+                  setState(() => layer.textBgColor = c);
+                  _scheduleAutosave();
+                },
                 child: c == Colors.transparent
                     ? Icon(Icons.block_rounded, size: 15, color: _subColor)
                     : null,
-              ),
-            );
-          }).toList(),
+              );
+            }).toList(),
+          ),
+        ],
+        _textSectionHeader(
+          index: 5,
+          title: 'Effects',
+          value: _effectsSummary(layer),
         ),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: _inputBg,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: _borderColor),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Text('Text Stroke (Outline)',
+        if (_openTextSections.contains(5)) ...[
+          SizedBox(
+            height: 48,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('Stroke',
                       style: TextStyle(
-                          fontSize: 13,
+                          fontSize: 14,
                           fontWeight: FontWeight.w600,
-                          color: _subColor)),
-                  const Spacer(),
-                  if (layer.textStrokeWidth > 0.05)
-                    _choicePill(
-                      label: 'Off',
-                      selected: false,
-                      onTap: () {
-                        setState(() => layer.textStrokeWidth = 0.0);
-                        _scheduleAutosave();
-                      },
-                    ),
-                ],
-              ),
-              _sliderRow(
-                'Stroke Width',
-                layer.textStrokeWidth,
-                0,
-                16,
-                (v) => setState(() => layer.textStrokeWidth = v),
-                onChangeEnd: (_) => _scheduleAutosave(),
-              ),
-              Wrap(
-                spacing: 10,
-                children: strokePalette.map((c) {
-                  final sel = layer.textStrokeColor.value == c.value;
-                  return GestureDetector(
-                    onTap: () {
-                      setState(() {
-                        layer.textStrokeColor = c;
-                        if (layer.textStrokeWidth <= 0.05) {
-                          layer.textStrokeWidth = 3.0;
-                        }
-                      });
-                      _scheduleAutosave();
-                    },
-                    child: Container(
-                      width: 26,
-                      height: 26,
-                      margin: const EdgeInsets.all(7),
-                      decoration: BoxDecoration(
-                        color: c,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                            color: sel ? _brandNib : _borderColor,
-                            width: sel ? 2.6 : 1.2),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ],
+                          color: _textColor)),
+                ),
+                Switch(
+                  value: layer.textStrokeWidth > 0.05,
+                  activeColor: _amber,
+                  onChanged: (on) {
+                    setState(() {
+                      layer.textStrokeWidth = on ? 3.0 : 0.0;
+                    });
+                    _scheduleAutosave();
+                  },
+                ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
-        Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: _inputBg,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: _borderColor),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Text('Soft Text Shadow',
+          if (layer.textStrokeWidth > 0.05) ...[
+            _SliderRow(
+              'Stroke Width',
+              layer.textStrokeWidth,
+              0,
+              16,
+              (v) => _liveLayerChange(() => layer.textStrokeWidth = v),
+              onChangeEnd: (_) => _endLiveLayerChange(),
+              detents: const <double>[0],
+            ),
+            Wrap(
+              spacing: 0,
+              children: strokePalette.map((c) {
+                return _textSwatch(
+                  color: c,
+                  selected: layer.textStrokeColor.value == c.value,
+                  onTap: () {
+                    setState(() {
+                      layer.textStrokeColor = c;
+                      if (layer.textStrokeWidth <= 0.05) {
+                        layer.textStrokeWidth = 3.0;
+                      }
+                    });
+                    _scheduleAutosave();
+                  },
+                );
+              }).toList(),
+            ),
+          ],
+          SizedBox(
+            height: 48,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('Shadow',
                       style: TextStyle(
-                          fontSize: 13,
+                          fontSize: 14,
                           fontWeight: FontWeight.w600,
-                          color: _subColor)),
-                  const Spacer(),
-                  if (layer.textShadowBlur > 0.05 ||
+                          color: _textColor)),
+                ),
+                Switch(
+                  value: layer.textShadowBlur > 0.05 ||
                       layer.textShadowOffsetX.abs() > 0.1 ||
-                      layer.textShadowOffsetY.abs() > 0.1)
-                    _choicePill(
-                      label: 'Off',
-                      selected: false,
-                      onTap: () {
-                        setState(() {
-                          layer.textShadowBlur = 0.0;
-                          layer.textShadowOffsetX = 0.0;
-                          layer.textShadowOffsetY = 0.0;
-                        });
-                        _scheduleAutosave();
-                      },
-                    ),
-                ],
-              ),
-              _sliderRow(
-                'Shadow Blur',
-                layer.textShadowBlur,
-                0,
-                24,
-                (v) => setState(() => layer.textShadowBlur = v),
-                onChangeEnd: (_) => _scheduleAutosave(),
-              ),
-              _sliderRow(
-                'Offset X',
-                layer.textShadowOffsetX,
-                -20,
-                20,
-                (v) => setState(() => layer.textShadowOffsetX = v),
-                onChangeEnd: (_) => _scheduleAutosave(),
-              ),
-              _sliderRow(
-                'Offset Y',
-                layer.textShadowOffsetY,
-                -20,
-                20,
-                (v) => setState(() => layer.textShadowOffsetY = v),
-                onChangeEnd: (_) => _scheduleAutosave(),
-              ),
-              Wrap(
-                spacing: 10,
-                children: shadowPalette.map((c) {
-                  final sel = layer.textShadowColor.value == c.value;
-                  return GestureDetector(
-                    onTap: () {
-                      setState(() {
-                        layer.textShadowColor = c;
-                        if (layer.textShadowBlur <= 0.05 &&
-                            layer.textShadowOffsetX.abs() < 0.1 &&
-                            layer.textShadowOffsetY.abs() < 0.1) {
-                          layer.textShadowBlur = 8.0;
-                          layer.textShadowOffsetY = 3.0;
-                        }
-                      });
-                      _scheduleAutosave();
-                    },
-                    child: Container(
-                      width: 26,
-                      height: 26,
-                      margin: const EdgeInsets.all(7),
-                      decoration: BoxDecoration(
-                        color: c.withOpacity(1.0),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                            color: sel ? _brandNib : _borderColor,
-                            width: sel ? 2.6 : 1.2),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ],
+                      layer.textShadowOffsetY.abs() > 0.1,
+                  activeColor: _amber,
+                  onChanged: (on) {
+                    setState(() {
+                      if (on) {
+                        layer.textShadowBlur = 8.0;
+                        layer.textShadowOffsetY = 3.0;
+                      } else {
+                        layer.textShadowBlur = 0.0;
+                        layer.textShadowOffsetX = 0.0;
+                        layer.textShadowOffsetY = 0.0;
+                      }
+                    });
+                    _scheduleAutosave();
+                  },
+                ),
+              ],
+            ),
           ),
-        ),
+          if (layer.textShadowBlur > 0.05 ||
+              layer.textShadowOffsetX.abs() > 0.1 ||
+              layer.textShadowOffsetY.abs() > 0.1) ...[
+            _SliderRow(
+              'Shadow Blur',
+              layer.textShadowBlur,
+              0,
+              24,
+              (v) => _liveLayerChange(() => layer.textShadowBlur = v),
+              onChangeEnd: (_) => _endLiveLayerChange(),
+              detents: const <double>[0],
+            ),
+            _SliderRow(
+              'Offset X',
+              layer.textShadowOffsetX,
+              -20,
+              20,
+              (v) => _liveLayerChange(() => layer.textShadowOffsetX = v),
+              onChangeEnd: (_) => _endLiveLayerChange(),
+              detents: const <double>[0],
+            ),
+            _SliderRow(
+              'Offset Y',
+              layer.textShadowOffsetY,
+              -20,
+              20,
+              (v) => _liveLayerChange(() => layer.textShadowOffsetY = v),
+              onChangeEnd: (_) => _endLiveLayerChange(),
+              detents: const <double>[0],
+            ),
+            Wrap(
+              spacing: 0,
+              children: shadowPalette.map((c) {
+                return _textSwatch(
+                  color: c.withOpacity(1.0),
+                  selected: layer.textShadowColor.value == c.value,
+                  onTap: () {
+                    setState(() {
+                      layer.textShadowColor = c;
+                      if (layer.textShadowBlur <= 0.05 &&
+                          layer.textShadowOffsetX.abs() < 0.1 &&
+                          layer.textShadowOffsetY.abs() < 0.1) {
+                        layer.textShadowBlur = 8.0;
+                        layer.textShadowOffsetY = 3.0;
+                      }
+                    });
+                    _scheduleAutosave();
+                  },
+                );
+              }).toList(),
+            ),
+          ],
+        ],
       ],
     );
   }
@@ -6410,7 +6680,7 @@ class _StudioScreenState extends State<StudioScreen>
                 height: 38,
                 decoration: BoxDecoration(
                   color: c == Colors.transparent ? _chipBg : c,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(
                     color: sel ? _amber : _borderColor,
                     width: sel ? 2.5 : 1.2,
@@ -6493,14 +6763,13 @@ class _StudioScreenState extends State<StudioScreen>
               child: FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: isWhiteRemoved ? _inkPrimary : _chipBg,
-                  foregroundColor:
-                      isWhiteRemoved ? _onInkPrimary : _textColor,
+                  foregroundColor: isWhiteRemoved ? _onInkPrimary : _textColor,
                   padding: const EdgeInsets.symmetric(vertical: 10),
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10)),
+                      borderRadius: BorderRadius.circular(12)),
                 ),
-                onPressed: () => _applyWhiteRemoval(
-                    targetImg, isWhiteRemoved ? 0.0 : 35.0),
+                onPressed: () =>
+                    _applyWhiteRemoval(targetImg, isWhiteRemoved ? 0.0 : 35.0),
                 icon: const Icon(Icons.cleaning_services_outlined, size: 15),
                 label: Text(
                   isWhiteRemoved ? 'White BG Off ✓' : 'Remove White BG',
@@ -6514,47 +6783,56 @@ class _StudioScreenState extends State<StudioScreen>
         const SizedBox(height: 8),
         if (isWhiteRemoved) ...[
           const SizedBox(height: 6),
-          _sliderRow(
+          _SliderRow(
             'White Tol.',
             targetImg.filters.removeWhite,
             5,
             95,
-            (v) => setState(() => targetImg.filters.removeWhite = v),
-            onChangeEnd: (v) => _applyWhiteRemoval(targetImg, v),
+            (v) => _liveLayerChange(() => targetImg.filters.removeWhite = v),
+            // L1/L2: the drag ends here — preview quality off, then the
+            // expensive white-removal runs (it setStates itself).
+            onChangeEnd: (v) {
+              _canvasPreviewQuality.value = false;
+              _applyWhiteRemoval(targetImg, v);
+            },
           ),
         ],
         const SizedBox(height: 10),
-        _sliderRow(
+        _SliderRow(
           'Portrait Blur V3',
           targetImg.filters.portraitBlur,
           0,
           100,
-          (v) => setState(() => targetImg.filters.portraitBlur = v),
-          onChangeEnd: (_) => _scheduleAutosave(),
+          (v) => _liveLayerChange(() => targetImg.filters.portraitBlur = v),
+          onChangeEnd: (_) => _endLiveLayerChange(),
+          detents: const <double>[0],
         ),
-        _sliderRow(
+        _SliderRow(
           'Soft Glow',
           targetImg.filters.softGlow,
           0,
           100,
-          (v) => setState(() => targetImg.filters.softGlow = v),
-          onChangeEnd: (_) => _scheduleAutosave(),
+          (v) => _liveLayerChange(() => targetImg.filters.softGlow = v),
+          onChangeEnd: (_) => _endLiveLayerChange(),
+          detents: const <double>[0],
         ),
-        _sliderRow(
+        _SliderRow(
           'Pink Haze',
           targetImg.filters.rosyTint,
           0,
           100,
-          (v) => setState(() => targetImg.filters.rosyTint = v),
-          onChangeEnd: (_) => _scheduleAutosave(),
+          (v) => _liveLayerChange(() => targetImg.filters.rosyTint = v),
+          onChangeEnd: (_) => _endLiveLayerChange(),
+          detents: const <double>[0],
         ),
-        _sliderRow(
+        _SliderRow(
           'Skin Smooth',
           targetImg.filters.skinSmooth,
           0,
           100,
-          (v) => setState(() => targetImg.filters.skinSmooth = v),
-          onChangeEnd: (_) => _scheduleAutosave(),
+          (v) => _liveLayerChange(() => targetImg.filters.skinSmooth = v),
+          onChangeEnd: (_) => _endLiveLayerChange(),
+          detents: const <double>[0],
         ),
       ],
     );
@@ -6591,8 +6869,7 @@ class _StudioScreenState extends State<StudioScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (layer.type == LayerType.image &&
-            layer.localImagePath != null) ...[
+        if (layer.type == LayerType.image && layer.localImagePath != null) ...[
           Row(
             children: [
               Expanded(
@@ -6601,11 +6878,11 @@ class _StudioScreenState extends State<StudioScreen>
                     side: BorderSide(color: _borderColor),
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
+                        borderRadius: BorderRadius.circular(12)),
                   ),
                   onPressed: () => _rotateSelectedImage90(layer),
-                  icon: const Icon(Icons.rotate_90_degrees_cw_rounded,
-                      size: 17),
+                  icon:
+                      const Icon(Icons.rotate_90_degrees_cw_rounded, size: 17),
                   label: const Text('Rotate 90°',
                       style: TextStyle(
                           fontSize: 12.5, fontWeight: FontWeight.w700)),
@@ -6619,11 +6896,11 @@ class _StudioScreenState extends State<StudioScreen>
                     foregroundColor: _onInkPrimary,
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
+                        borderRadius: BorderRadius.circular(12)),
                   ),
                   onPressed: () => _cropSelectedImage(layer),
-                  icon: Icon(Icons.crop_rounded,
-                      size: 17, color: _brandNibOnInk),
+                  icon:
+                      Icon(Icons.crop_rounded, size: 17, color: _brandNibOnInk),
                   label: const Text('Crop Image',
                       style: TextStyle(
                           fontSize: 12.5, fontWeight: FontWeight.w700)),
@@ -6637,21 +6914,23 @@ class _StudioScreenState extends State<StudioScreen>
         ],
         if (layer.type == LayerType.image) _buildImageControls(layer),
         if (layer.type == LayerType.shape) _buildShapeControls(layer),
-        _sliderRow(
+        _SliderRow(
           'Opacity',
           layer.opacity,
           0.0,
           1.0,
-          (v) => setState(() => layer.opacity = v),
-          onChangeEnd: (_) => _scheduleAutosave(),
+          (v) => _liveLayerChange(() => layer.opacity = v),
+          onChangeEnd: (_) => _endLiveLayerChange(),
+          detents: const <double>[1.0],
         ),
-        _sliderRow(
+        _SliderRow(
           'Rotation',
           layer.rotation,
           -180.0,
           180.0,
-          (v) => setState(() => layer.rotation = v),
-          onChangeEnd: (_) => _scheduleAutosave(),
+          (v) => _liveLayerChange(() => layer.rotation = v),
+          onChangeEnd: (_) => _endLiveLayerChange(),
+          detents: const <double>[0.0],
         ),
         const SizedBox(height: 6),
         Container(
@@ -6770,9 +7049,7 @@ class _StudioScreenState extends State<StudioScreen>
         ExpansionTile(
           title: Text('Advanced',
               style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: _subColor)),
+                  fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
           tilePadding: EdgeInsets.zero,
           childrenPadding: EdgeInsets.zero,
           children: [
@@ -6780,7 +7057,9 @@ class _StudioScreenState extends State<StudioScreen>
             const SizedBox(height: 6),
             Text('Blend Mode',
                 style: TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w600, color: _subColor)),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: _subColor)),
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,
@@ -6830,14 +7109,16 @@ class _StudioScreenState extends State<StudioScreen>
                         });
                         _scheduleAutosave();
                       }),
-                      _compactLayerIcon(Icons.arrow_downward_rounded, 'Down', () {
+                      _compactLayerIcon(Icons.arrow_downward_rounded, 'Down',
+                          () {
                         setState(() {
                           layer.y += 5;
                           _clampLayerInPage(layer);
                         });
                         _scheduleAutosave();
                       }),
-                      _compactLayerIcon(Icons.arrow_forward_rounded, 'Right', () {
+                      _compactLayerIcon(Icons.arrow_forward_rounded, 'Right',
+                          () {
                         setState(() {
                           layer.x += 5;
                           _clampLayerInPage(layer);
@@ -6880,7 +7161,10 @@ class _StudioScreenState extends State<StudioScreen>
       final safePct = pct.clamp(10.0, 250.0);
       final ratio = layer.width / (layer.height <= 0 ? 1.0 : layer.height);
       final nextW = (_page.width * safePct / 100.0).clamp(24.0, 4000.0);
-      setState(() {
+      // L1: same live path as the other sliders — mutate + repaint
+      // tick, no setState. The +/- buttons below add their own
+      // setState (they are taps, not ticks).
+      _liveLayerChange(() {
         layer.width = nextW;
         if (layer.aspectLocked) {
           layer.height =
@@ -6902,7 +7186,7 @@ class _StudioScreenState extends State<StudioScreen>
                   foregroundColor:
                       layer.aspectLocked ? _onInkPrimary : _textColor,
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10)),
+                      borderRadius: BorderRadius.circular(12)),
                 ),
                 onPressed: () {
                   setState(() => layer.aspectLocked = !layer.aspectLocked);
@@ -6917,13 +7201,14 @@ class _StudioScreenState extends State<StudioScreen>
             ),
           ],
         ),
-        _sliderRow(
+        _SliderRow(
           'Image Scale %',
           curScale,
           10,
           250,
           applyImageScale,
-          onChangeEnd: (_) => _scheduleAutosave(),
+          onChangeEnd: (_) => _endLiveLayerChange(),
+          detents: const <double>[100],
         ),
         Row(
           children: [
@@ -6933,6 +7218,7 @@ class _StudioScreenState extends State<StudioScreen>
                     side: BorderSide(color: _borderColor)),
                 onPressed: () {
                   applyImageScale(curScale - 10);
+                  setState(() {});
                   _scheduleAutosave();
                 },
                 child: const Text('− Smaller'),
@@ -6945,6 +7231,7 @@ class _StudioScreenState extends State<StudioScreen>
                     side: BorderSide(color: _borderColor)),
                 onPressed: () {
                   applyImageScale(curScale + 10);
+                  setState(() {});
                   _scheduleAutosave();
                 },
                 child: const Text('+ Larger'),
@@ -6952,13 +7239,14 @@ class _StudioScreenState extends State<StudioScreen>
             ),
           ],
         ),
-        _sliderRow(
+        _SliderRow(
           'Corner Radius',
           layer.borderRadius,
           0,
           160,
-          (v) => setState(() => layer.borderRadius = v),
-          onChangeEnd: (_) => _scheduleAutosave(),
+          (v) => _liveLayerChange(() => layer.borderRadius = v),
+          onChangeEnd: (_) => _endLiveLayerChange(),
+          detents: const <double>[0],
         ),
       ],
     );
@@ -7016,21 +7304,23 @@ class _StudioScreenState extends State<StudioScreen>
           }).toList(),
         ),
         const SizedBox(height: 8),
-        _sliderRow(
+        _SliderRow(
           'Corner Radius',
           layer.borderRadius,
           0,
           120,
-          (v) => setState(() => layer.borderRadius = v),
-          onChangeEnd: (_) => _scheduleAutosave(),
+          (v) => _liveLayerChange(() => layer.borderRadius = v),
+          onChangeEnd: (_) => _endLiveLayerChange(),
+          detents: const <double>[0],
         ),
-        _sliderRow(
+        _SliderRow(
           'Border Width',
           layer.shapeStrokeWidth,
           0,
           20,
-          (v) => setState(() => layer.shapeStrokeWidth = v),
-          onChangeEnd: (_) => _scheduleAutosave(),
+          (v) => _liveLayerChange(() => layer.shapeStrokeWidth = v),
+          onChangeEnd: (_) => _endLiveLayerChange(),
+          detents: const <double>[0],
         ),
         const SizedBox(height: 6),
         Text('Fill Color',
@@ -7105,13 +7395,88 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
+  /// Option A: floating layer pill (Canva pattern). Shown over the
+  /// canvas while the sheet is at peek and a layer is selected. Edit
+  /// opens the sheet at half with the layer's panel; the other three
+  /// act directly.
+  Widget _buildFloatingLayerPill(DesignLayer layer) {
+    Widget pillBtn(IconData icon, String label, VoidCallback onTap,
+        {Color? color}) {
+      return InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: color ?? _textColor),
+              const SizedBox(width: 4),
+              Text(label,
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: color ?? _textColor)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Material(
+      elevation: 6,
+      shadowColor: Colors.black.withOpacity(0.28),
+      borderRadius: BorderRadius.circular(999),
+      color: _panelBg,
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: _borderColor),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Quick Fill (29 Nov 2026, Huzaifa): the ONLY Fill entry
+            // — inside the Studio, for the current page. Amber so
+            // the shopkeeper finds it at a glance.
+            pillBtn(Icons.edit_note_rounded, 'Fill',
+                () => unawaited(_openQuickFillSheet()),
+                color: _amber),
+            pillBtn(Icons.edit_outlined, 'Edit', () {
+              final kind = _panelKindForLayer(layer);
+              if (kind != null) _showPanel(kind);
+            }),
+            pillBtn(Icons.copy_rounded, 'Duplicate', _duplicateSelectedLayer),
+            if (!layer.isCanvasBackground)
+              pillBtn(
+                layer.locked
+                    ? Icons.lock_outline_rounded
+                    : Icons.lock_open_rounded,
+                layer.locked ? 'Unlock' : 'Lock',
+                () {
+                  _pushUndoSnapshot(
+                      label: layer.locked ? 'Unlock layer' : 'Lock layer');
+                  setState(() => layer.locked = !layer.locked);
+                  _scheduleAutosave();
+                },
+              ),
+            if (!layer.isCanvasBackground)
+              pillBtn(Icons.delete_outline_rounded, 'Delete',
+                  () => unawaited(_deleteSelectedLayer()),
+                  color: Colors.redAccent),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildSelectedLayerActionBar(DesignLayer layer) {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
         color: _inputBg,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: _borderColor),
       ),
       child: Row(
@@ -7128,12 +7493,12 @@ class _StudioScreenState extends State<StudioScreen>
           const SizedBox(width: 6),
           InkWell(
             onTap: _duplicateSelectedLayer,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 12),
               decoration: BoxDecoration(
                 color: _chipBg,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: _borderColor),
               ),
               child: Row(
@@ -7159,13 +7524,13 @@ class _StudioScreenState extends State<StudioScreen>
                 setState(() => layer.locked = !layer.locked);
                 _scheduleAutosave();
               },
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(12),
               child: Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 9, vertical: 12),
                 decoration: BoxDecoration(
                   color: _chipBg,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: _borderColor),
                 ),
                 child: Row(
@@ -7192,13 +7557,13 @@ class _StudioScreenState extends State<StudioScreen>
             const SizedBox(width: 6),
             InkWell(
               onTap: _deleteSelectedLayer,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(12),
               child: Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 9, vertical: 12),
                 decoration: BoxDecoration(
                   color: Colors.redAccent.withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: Colors.redAccent.withOpacity(0.32)),
                 ),
                 child: const Row(
@@ -7264,12 +7629,12 @@ class _StudioScreenState extends State<StudioScreen>
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
         decoration: BoxDecoration(
           color: selected ? _amberTintBg : _chipBg,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(color: selected ? _amberTintBorder : _borderColor),
         ),
         child: Text(
@@ -7288,12 +7653,12 @@ class _StudioScreenState extends State<StudioScreen>
   Widget _canvasAlignBtn(IconData icon, String label, VoidCallback onTap) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
         decoration: BoxDecoration(
           color: _cardBg,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(color: _borderColor),
         ),
         child: Row(
@@ -7322,12 +7687,12 @@ class _StudioScreenState extends State<StudioScreen>
       IconData icon, String label, bool selected, VoidCallback onTap) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
         decoration: BoxDecoration(
           color: selected ? _amberTintBg : _inputBg,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(color: selected ? _amberTintBorder : _borderColor),
         ),
         child: Row(
@@ -7359,7 +7724,7 @@ class _StudioScreenState extends State<StudioScreen>
       message: tooltip,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
         child: Padding(
           padding: const EdgeInsets.all(11),
           child: Icon(icon, size: 18, color: color ?? _subColor),
@@ -7422,383 +7787,175 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
-  Widget _sliderRow(
-    String label,
-    double val,
-    double min,
-    double max,
-    ValueChanged<double> onChanged, {
-    ValueChanged<double>? onChangeEnd,
-    bool allowCustomInput = false,
-    double? inputMin,
-    double? inputMax,
-  }) {
-    final iMin = inputMin ?? min;
-    final iMax = inputMax ?? max;
-    return Row(
-      children: [
-        SizedBox(
-          width: 96,
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-                fontSize: 12, fontWeight: FontWeight.w500, color: _subColor),
-          ),
-        ),
-        Expanded(
-          child: Slider(
-            value: val.clamp(min, max),
-            min: min,
-            max: max,
-            activeColor: _amber,
-            onChanged: onChanged,
-            onChangeEnd: onChangeEnd,
-          ),
-        ),
-        if (allowCustomInput)
-          SizedBox(
-            width: 58,
-            child: _ExactNumberBox(
-              key: ValueKey('num_${label}_${_selectedLayerId ?? "page"}'),
-              value: val,
-              min: iMin,
-              max: iMax,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 12),
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-              onChanged: onChanged,
-            ),
-          )
-        else
-          SizedBox(
-            width: 42,
-            child: Text(
-              val.toStringAsFixed(val > 5 ? 0 : 2),
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                  fontSize: 12, fontWeight: FontWeight.w600, color: _textColor),
-            ),
-          ),
-      ],
-    );
+  /// Line height for a font family, from the same table the font picker
+  /// uses (Nastaliq 2.3, Gulzar 2.1, Naskh 1.9, ...). One place, so the
+  /// old three writers can never disagree again.
+  double _lineHeightForFont(String family) {
+    for (final f in _availableTextFontOptions()) {
+      if (f.$1 == family) return f.$4;
+    }
+    return 1.4;
   }
 
-  Widget _buildQuickFillView() {
-    final fields = _page.layers
-        .where((l) => l.type == LayerType.text || l.type == LayerType.image)
-        .toList();
-    final textFields =
-        _page.layers.where((l) => l.type == LayerType.text).toList();
+  /// Display label for a font family, from the same table the picker
+  /// uses (falls back to the family name itself).
+  String _fontLabelFor(String family) {
+    for (final f in _availableTextFontOptions()) {
+      if (f.$1 == family) return f.$2;
+    }
+    return family;
+  }
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Row(
+  /// Effective alignment label for a text layer (explicit alignment,
+  /// else the direction default: right for RTL, left for LTR).
+  String _alignLabel(DesignLayer layer) {
+    final a =
+        layer.textAlign ?? (layer.isRtl ? TextAlign.right : TextAlign.left);
+    return switch (a) {
+      TextAlign.left => 'Left',
+      TextAlign.center => 'Centre',
+      TextAlign.right => 'Right',
+      TextAlign.justify => 'Justify',
+      _ => 'Left',
+    };
+  }
+
+  /// Display name for the 6 text colours.
+  static String _textColorName(Color c) {
+    return switch (c.value) {
+      0xFFFFFFFF => 'White',
+      0xFFF59E0B => 'Amber',
+      0xFF0F172A => 'Black',
+      0xFF10B981 => 'Green',
+      0xFFE11D48 => 'Red',
+      0xFF2563EB => 'Blue',
+      _ => 'Custom',
+    };
+  }
+
+  /// Effects section header value, e.g. "Stroke Off · Shadow Off".
+  static String _effectsSummary(DesignLayer layer) {
+    final stroke = layer.textStrokeWidth > 0.05
+        ? 'Stroke ${layer.textStrokeWidth.round()}'
+        : 'Stroke Off';
+    final shadowOn = layer.textShadowBlur > 0.05 ||
+        layer.textShadowOffsetX.abs() > 0.1 ||
+        layer.textShadowOffsetY.abs() > 0.1;
+    return '$stroke · ${shadowOn ? 'Shadow On' : 'Shadow Off'}';
+  }
+
+  /// New Text panel section header (48px): title, current value on the
+  /// right, chevron. Tapping toggles the section in [_openTextSections].
+  Widget _textSectionHeader({
+    required int index,
+    required String title,
+    required String value,
+  }) {
+    final open = _openTextSections.contains(index);
+    return InkWell(
+      onTap: () => setState(() {
+        if (open) {
+          _openTextSections.remove(index);
+        } else {
+          _openTextSections.add(index);
+        }
+      }),
+      child: SizedBox(
+        height: 48,
+        child: Row(
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Quick Fill Form',
-                      style:
-                          TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                  Text(
-                    'Update text & photos by Layer Name — exact coordinates & layout kept',
-                    style: TextStyle(fontSize: 12, color: _subColor),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            FilledButton.icon(
-              style: FilledButton.styleFrom(
-                  backgroundColor: _inkPrimary, foregroundColor: _onInkPrimary),
-              onPressed: () => _enterStudio(),
-              icon: const Icon(Icons.brush_outlined, size: 16),
-              label: const Text('Studio'),
+            Text(title,
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: _textColor)),
+            const Spacer(),
+            Text(value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: _subColor)),
+            const SizedBox(width: 4),
+            Icon(
+              open
+                  ? Icons.keyboard_arrow_up_rounded
+                  : Icons.keyboard_arrow_down_rounded,
+              size: 20,
+              color: _subColor,
             ),
           ],
         ),
-        if (textFields.length > 1) ...[
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                side: BorderSide(color: _amber.withOpacity(0.8)),
-                foregroundColor: _accentText,
-                padding: const EdgeInsets.symmetric(vertical: 11),
-              ),
-              onPressed: () async {
-                final chosen =
-                    await showModalBottomSheet<(String, String, int, double)>(
-                  context: context,
-                  backgroundColor: _cardBg,
-                  builder: (ctx) {
-                    final presets = _availableTextFontOptions()
-                        .map((f) => (
-                              f.$1,
-                              f.$2,
-                              f.$1 == 'IBMPlexSansArabicSemiBold' ? 600 : 400,
-                              f.$4
-                            ))
-                        .toList();
-                    return SafeArea(
-                      child: ListView(
-                        padding: const EdgeInsets.all(14),
-                        children: [
-                          const Padding(
-                            padding: EdgeInsets.all(8),
-                            child: Text('Pick 1 Font for ALL Text Layers',
-                                style: TextStyle(
-                                    fontSize: 16, fontWeight: FontWeight.bold)),
-                          ),
-                          ...presets.map((f) => ListTile(
-                                title: Text(f.$2,
-                                    style: TextStyle(fontFamily: f.$1)),
-                                trailing: Icon(Icons.check_circle_outline,
-                                    color: _accentText),
-                                onTap: () => Navigator.pop(ctx, f),
-                              )),
-                        ],
-                      ),
-                    );
-                  },
-                );
-                if (chosen != null)
-                  await _applyFontToAllTextLayers(
-                      chosen.$1, chosen.$3, chosen.$4);
-              },
-              icon: const Icon(Icons.font_download_outlined, size: 17),
-              label: Text(
-                  'Apply Same Font to All (${textFields.length} Text Layers)'),
-            ),
-          ),
-        ],
-        if (_project.pages.length > 1) ...[
-          const SizedBox(height: 12),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: List.generate(
-                _project.pages.length,
-                (i) => Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: _choicePill(
-                    label: _project.pages[i].title,
-                    selected: i == _pageIndex,
-                    onTap: () => setState(() {
-                      _pageIndex = i;
-                      _selectedLayerId = null;
-                    }),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 14),
-        if (fields.isEmpty)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Text(
-                'No text or image layers on this page yet. Add layers in Studio and name them (e.g. Name, Father Name, Photo).',
-                style: TextStyle(color: _subColor),
-              ),
-            ),
-          )
-        else
-          ...fields.map((l) {
-            if (l.type == LayerType.text) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(Icons.title_rounded,
-                                size: 16, color: _accentText),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(l.name,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14)),
-                            ),
-                            Text('X:${l.x.round()} Y:${l.y.round()}',
-                                style: TextStyle(
-                                    fontSize: 11, color: _mutedColor)),
-                            IconButton(
-                              tooltip: 'Rename Field',
-                              visualDensity: VisualDensity.compact,
-                              icon: const Icon(Icons.edit_outlined, size: 16),
-                              onPressed: () => _renameLayerDialog(l),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        TextFormField(
-                          key: ValueKey(
-                              '${_project.id}_${_page.id}_${l.id}_${l.name}'),
-                          initialValue: l.text,
-                          textDirection:
-                              l.isRtl ? TextDirection.rtl : TextDirection.ltr,
-                          maxLines: null,
-                          style: TextStyle(
-                            fontFamily: l.fontFamily,
-                            fontSize: 17,
-                            fontVariations: [
-                              ui.FontVariation('wght', l.fontWeight.toDouble())
-                            ],
-                          ),
-                          decoration:
-                              InputDecoration(hintText: 'Enter ${l.name}...'),
-                          onChanged: (val) {
-                            setState(() {
-                              l.text = val;
-                              if (_selectedLayerId == l.id)
-                                _textController.text = val;
-                            });
-                            _scheduleAutosave();
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            }
+      ),
+    );
+  }
 
-            final filterTags = <String>[
-              if (l.filters.guilloche)
-                'Guilloche Blend (${l.filters.guillochePattern})',
-              if (l.filters.removeWhite > 0)
-                'White BG Removed (${l.filters.removeWhite.round()}%)',
-              if (l.backgroundRemovedPath != null) 'Background Removed',
-              if (l.enhancedPath != null) 'Enhanced',
-            ];
-            Widget? thumb;
-            if (l.backgroundRemovedPath != null &&
-                File(l.backgroundRemovedPath!).existsSync()) {
-              thumb = Image.file(File(l.backgroundRemovedPath!),
-                  fit: BoxFit.contain);
-            } else if (l.enhancedPath != null &&
-                File(l.enhancedPath!).existsSync()) {
-              thumb = Image.file(File(l.enhancedPath!), fit: BoxFit.contain);
-            } else if (l.filters.guilloche &&
-                l.processedGuillocheBytes != null) {
-              thumb =
-                  Image.memory(l.processedGuillocheBytes!, fit: BoxFit.contain);
-            } else if (l.processedWhiteRemovedBytes != null) {
-              thumb = Image.memory(l.processedWhiteRemovedBytes!,
-                  fit: BoxFit.contain);
-            } else if (l.localImagePath != null &&
-                File(l.localImagePath!).existsSync()) {
-              thumb = Image.file(File(l.localImagePath!), fit: BoxFit.contain);
-            }
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(Icons.image_outlined,
-                              size: 16, color: _accentText),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              l.isCanvasBackground
-                                  ? '${l.name} (Canvas BG)'
-                                  : l.name,
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w700, fontSize: 14),
-                            ),
-                          ),
-                          Text('${l.width.round()}×${l.height.round()}',
-                              style:
-                                  TextStyle(fontSize: 11, color: _mutedColor)),
-                          IconButton(
-                            tooltip: 'Rename Field',
-                            visualDensity: VisualDensity.compact,
-                            icon: const Icon(Icons.edit_outlined, size: 16),
-                            onPressed: () => _renameLayerDialog(l),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Container(
-                            width: 72,
-                            height: 72,
-                            decoration: BoxDecoration(
-                              color: _inputBg,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: _borderColor),
-                            ),
-                            child: thumb == null
-                                ? Icon(Icons.image_outlined, color: _mutedColor)
-                                : ClipRRect(
-                                    borderRadius: BorderRadius.circular(9),
-                                    child: ColorFiltered(
-                                        colorFilter:
-                                            buildLayerColorFilter(l.filters),
-                                        child: thumb),
-                                  ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  filterTags.isEmpty
-                                      ? 'Same position & size kept'
-                                      : filterTags.join(' · '),
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: filterTags.isEmpty
-                                        ? _subColor
-                                        : (_isDark
-                                            ? Colors.greenAccent
-                                            : Colors.green.shade700),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                FilledButton.icon(
-                                  style: FilledButton.styleFrom(
-                                      backgroundColor: _inkPrimary,
-                                      foregroundColor: _onInkPrimary),
-                                  onPressed: () =>
-                                      _replaceLayerImageKeepingConfig(l),
-                                  icon: const Icon(Icons.swap_horiz_rounded,
-                                      size: 16),
-                                  label: const Text('Replace Image'),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
+  /// New Text panel colour swatch: 48px hit area around a 30px dot, so
+  /// the touch target is thumb-sized even though the dot is small.
+  Widget _textSwatch({
+    required Color color,
+    required bool selected,
+    required VoidCallback onTap,
+    Widget? child,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: SizedBox(
+        width: 48,
+        height: 48,
+        child: Center(
+          child: Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: selected ? _amber : _borderColor,
+                width: selected ? 3 : 1.2,
               ),
-            );
-          }),
-      ],
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Thumbnail of an image layer for the Quick Fill surfaces (full
+  /// view + half-sheet), built from the layer's live data — best
+  /// available image first (background-removed / enhanced / processed
+  /// / local file), with the layer's colour filter applied.
+  Widget _quickFillLayerThumb(DesignLayer l) {
+    Widget? thumb;
+    if (l.backgroundRemovedPath != null &&
+        File(l.backgroundRemovedPath!).existsSync()) {
+      thumb = Image.file(File(l.backgroundRemovedPath!),
+          fit: BoxFit.contain, cacheWidth: 192, cacheHeight: 192);
+    } else if (l.enhancedPath != null && File(l.enhancedPath!).existsSync()) {
+      thumb = Image.file(File(l.enhancedPath!),
+          fit: BoxFit.contain, cacheWidth: 192, cacheHeight: 192);
+    } else if (l.filters.guilloche && l.processedGuillocheBytes != null) {
+      thumb = Image.memory(l.processedGuillocheBytes!,
+          fit: BoxFit.contain, cacheWidth: 192, cacheHeight: 192);
+    } else if (l.processedWhiteRemovedBytes != null) {
+      thumb = Image.memory(l.processedWhiteRemovedBytes!,
+          fit: BoxFit.contain, cacheWidth: 192, cacheHeight: 192);
+    } else if (l.localImagePath != null &&
+        File(l.localImagePath!).existsSync()) {
+      thumb = Image.file(File(l.localImagePath!),
+          fit: BoxFit.contain, cacheWidth: 192, cacheHeight: 192);
+    }
+    if (thumb == null) {
+      return Icon(Icons.image_outlined, color: _mutedColor);
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: ColorFiltered(
+        colorFilter: buildLayerColorFilter(l.filters),
+        child: thumb,
+      ),
     );
   }
 
@@ -8173,79 +8330,117 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
-  Widget _businessStarterCard({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required VoidCallback onTap,
-  }) {
-    return Container(
-      width: 220,
-      margin: const EdgeInsets.only(right: 10),
-      padding: const EdgeInsets.all(13),
-      decoration: BoxDecoration(
-        color: _cardBg,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _borderColor),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: _amber.withOpacity(0.15),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Icon(icon, color: _accentText, size: 18),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: _textColor),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            subtitle,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, color: _subColor),
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            height: 36,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: _inkPrimary,
-                foregroundColor: _onInkPrimary,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(9)),
-              ),
-              onPressed: onTap,
-              child: const Text('Use Template',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-            ),
-          ),
-        ],
-      ),
+  /// Studio pages (29 Nov 2026, Huzaifa): the pages strip above the
+  /// canvas is the ONE place to see, switch, add and duplicate pages.
+  /// A new page is a blank A4 (992×1403, white) — the same size the
+  /// old Docs "Add A4 Page" used. Duplicating clones the page and
+  /// gives every layer a fresh id, exactly like the old Docs button.
+  void _addStudioPage() {
+    _pushUndoSnapshot(label: 'Add page');
+    setState(() {
+      _project.pages.add(DocumentPage(
+        id: 'pg_${DateTime.now().microsecondsSinceEpoch}',
+        title: 'Page ${_project.pages.length + 1}',
+        width: 992,
+        height: 1403,
+        backgroundColor: const Color(0xFFFAF9F6),
+        layers: [],
+      ));
+      _pageIndex = _project.pages.length - 1;
+      _selectedLayerId = null;
+      _panelKind = null;
+      _sheetExpanded = false;
+      _sheetTall = false;
+    });
+    _scheduleAutosave();
+  }
+
+  Future<void> _duplicateStudioPage(int i) async {
+    if (i < 0 || i >= _project.pages.length) return;
+    _pushUndoSnapshot(label: 'Duplicate page');
+    final pg = _project.pages[i];
+    final clone = DocumentPage.fromJson(pg.toJson());
+    clone.id = 'pg_${DateTime.now().microsecondsSinceEpoch}';
+    clone.title = '${pg.title} Copy';
+    for (int k = 0; k < clone.layers.length; k++) {
+      clone.layers[k].id = 'dup_${DateTime.now().microsecondsSinceEpoch}_$k';
+    }
+    setState(() {
+      _project.pages.insert(i + 1, clone);
+      _pageIndex = i + 1;
+      _selectedLayerId = null;
+    });
+    await _runWithSavingHud(
+      savingTitle: 'Duplicating Page...',
+      savedTitle: 'Page Duplicated',
+      savedSubtitle: clone.title,
+      action: () async {
+        await _rehydrateProjectFilters(_project);
+        await _saveCurrentProject(showToast: false);
+      },
     );
   }
 
-  Widget _buildPagesView() {
+  void _deleteStudioPage(int i) {
+    if (_project.pages.length <= 1) return;
+    if (i < 0 || i >= _project.pages.length) return;
+    _pushUndoSnapshot(label: 'Delete page');
+    setState(() {
+      _project.pages.removeAt(i);
+      _pageIndex = 0;
+      _selectedLayerId = null;
+    });
+    _scheduleAutosave();
+  }
+
+  /// Long-press a page chip in the strip: Duplicate or Delete
+  /// (delete only when more than one page exists).
+  Future<void> _showPageActionsSheet(int i) async {
+    final canDelete = _project.pages.length > 1;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: _cardBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.copy_rounded),
+              title: Text('Duplicate Page ${i + 1}'),
+              onTap: () => Navigator.pop(ctx, 'duplicate'),
+            ),
+            if (canDelete)
+              ListTile(
+                leading: const Icon(Icons.delete_outline_rounded,
+                    color: Colors.redAccent),
+                title: const Text('Delete this page',
+                    style: TextStyle(color: Colors.redAccent)),
+                onTap: () => Navigator.pop(ctx, 'delete'),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    if (choice == 'duplicate') {
+      await _duplicateStudioPage(i);
+    } else if (choice == 'delete') {
+      _deleteStudioPage(i);
+    }
+  }
+
+  /// Docs view — scanner-only (29 Nov 2026, Huzaifa). The document
+  /// scanner card (ML Kit, already wired) plus "My Scans": the scanned
+  /// pages of this session, tap one to open it in the scanner sheet.
+  /// The business starters moved to the Templates section and the
+  /// project's pages list + "Add A4 Page" moved into the Studio
+  /// (pages strip) — this view holds no projects and no templates.
+  Widget _buildScansView() {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -8306,7 +8501,7 @@ class _StudioScreenState extends State<StudioScreen>
                             _isDark ? const Color(0xFF0A0C0F) : Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 11),
                         shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(11)),
+                            borderRadius: BorderRadius.circular(12)),
                       ),
                       onPressed: _openDocumentScannerSheet,
                       icon:
@@ -8323,7 +8518,7 @@ class _StudioScreenState extends State<StudioScreen>
                         side: BorderSide(color: _amberTintBorder),
                         padding: const EdgeInsets.symmetric(vertical: 11),
                         shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(11)),
+                            borderRadius: BorderRadius.circular(12)),
                       ),
                       onPressed: _openPdfForEditing,
                       icon: const Icon(Icons.picture_as_pdf_outlined, size: 17),
@@ -8336,215 +8531,94 @@ class _StudioScreenState extends State<StudioScreen>
             ],
           ),
         ),
-        const Text('Urdu Business & Office Starters',
+        const Text('My Scans',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
         const SizedBox(height: 2),
-        Text('Quick-Fill ready invoices, letterheads & Urdu certificates',
-            style: TextStyle(fontSize: 12, color: _subColor)),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 158,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            children: [
-              _businessStarterCard(
-                icon: Icons.receipt_long_rounded,
-                title: 'Cash Memo / Bill\nرسید و انوائس',
-                subtitle: 'Bilingual A4 shop bill · Quick Fill ready',
-                onTap: () => _loadBusinessTemplate('cash_memo'),
-              ),
-              _businessStarterCard(
-                icon: Icons.description_rounded,
-                title: 'Official Letterhead\nدفتری لیٹر ہیڈ',
-                subtitle: 'Urdu + English header, Ref & footer',
-                onTap: () => _loadBusinessTemplate('letterhead'),
-              ),
-              _businessStarterCard(
-                icon: Icons.workspace_premium_rounded,
-                title: 'Urdu Sanad\nسندِ اعزاز',
-                subtitle: 'Gold frame certificate with Nastaliq title',
-                onTap: () => _loadBusinessTemplate('sanad'),
-              ),
-            ],
-          ),
+        Text(
+          _scannedPages.isEmpty
+              ? 'No scans yet — tap Scan to capture a document'
+              : '${_scannedPages.length} scanned page(s) · tap one to open it',
+          style: TextStyle(fontSize: 12, color: _subColor),
         ),
-        const SizedBox(height: 20),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        const SizedBox(height: 10),
+        if (_scannedPages.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: _cardBg,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: _borderColor),
+            ),
+            child: Row(
               children: [
-                const Text('Document Pages',
+                Icon(Icons.document_scanner_outlined,
+                    color: _subColor, size: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Your scanned documents will appear here. Scan a page '
+                    'above, or open a PDF to edit it.',
                     style:
-                        TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                Text('${_project.pages.length} page(s) in current project',
-                    style: TextStyle(fontSize: 12, color: _subColor)),
+                        TextStyle(fontSize: 13, color: _subColor, height: 1.5),
+                  ),
+                ),
               ],
             ),
-            FilledButton.icon(
-              style: FilledButton.styleFrom(
-                  backgroundColor: _inkPrimary, foregroundColor: _onInkPrimary),
-              onPressed: () async {
-                setState(() {
-                  _project.pages.add(DocumentPage(
-                    id: 'pg_${DateTime.now().microsecondsSinceEpoch}',
-                    title: 'Page ${_project.pages.length + 1}',
-                    width: 992,
-                    height: 1403,
-                    backgroundColor: const Color(0xFFFAF9F6),
-                    layers: [],
-                  ));
-                  _pageIndex = _project.pages.length - 1;
-                });
-                _enterStudio(snapshotCurrent: false);
-                await _runWithSavingHud(
-                  savingTitle: 'Saving Page...',
-                  savedTitle: 'Page Added',
-                  savedSubtitle: 'Page ${_project.pages.length} saved',
-                  action: () => _saveCurrentProject(showToast: false),
-                );
-              },
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('Add A4 Page'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        ...List.generate(_project.pages.length, (i) {
-          final pg = _project.pages[i];
-          final active = i == _pageIndex;
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: InkWell(
-              onTap: () {
-                setState(() {
-                  _pageIndex = i;
-                  _selectedLayerId = null;
-                });
-                _enterStudio();
-              },
-              borderRadius: BorderRadius.circular(14),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: _cardBg,
-                  borderRadius: BorderRadius.circular(15),
-                  border: Border.all(
-                      color: active ? _brandNib : _borderColor,
-                      width: active ? 1.5 : 1),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: pg.backgroundColor == Colors.transparent
-                            ? _chipBg
-                            : pg.backgroundColor,
+          )
+        else
+          ...List.generate(_scannedPages.length, (i) {
+            final scan = _scannedPages[i];
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: InkWell(
+                onTap: () {
+                  setState(() => _activeScanIdx = i);
+                  _openDocumentScannerSheet();
+                },
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: _cardBg,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: _borderColor),
+                  ),
+                  child: Row(
+                    children: [
+                      ClipRRect(
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: _borderColor),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        '${i + 1}',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: pg.backgroundColor.computeLuminance() > 0.5
-                              ? Colors.black
-                              : Colors.white,
+                        child: Image.memory(
+                          scan.previewBytes,
+                          width: 40,
+                          height: 52,
+                          fit: BoxFit.cover,
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Text(pg.title,
-                                  style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700)),
-                              if (active) ...[
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 7, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: _brandNib.withOpacity(0.15),
-                                    border: Border.all(
-                                        color: _brandNib.withOpacity(0.45)),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text('ACTIVE',
-                                      style: TextStyle(
-                                          fontSize: 9.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: _brandNibInk)),
-                                ),
-                              ],
-                            ],
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${pg.width.round()} × ${pg.height.round()} px · ${pg.layers.length} layer(s)',
-                            style: TextStyle(fontSize: 12, color: _subColor),
-                          ),
-                        ],
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Scan ${i + 1}',
+                              style: const TextStyle(
+                                  fontSize: 15, fontWeight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${scan.width} × ${scan.height} px',
+                              style: TextStyle(fontSize: 12, color: _subColor),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    IconButton(
-                      tooltip: 'Duplicate Page',
-                      icon:
-                          Icon(Icons.copy_rounded, size: 19, color: _subColor),
-                      onPressed: () async {
-                        _pushUndoSnapshot();
-                        final clone = DocumentPage.fromJson(pg.toJson());
-                        clone.id =
-                            'pg_${DateTime.now().microsecondsSinceEpoch}';
-                        clone.title = '${pg.title} Copy';
-                        for (int k = 0; k < clone.layers.length; k++) {
-                          clone.layers[k].id =
-                              'dup_${DateTime.now().microsecondsSinceEpoch}_$k';
-                        }
-                        setState(() {
-                          _project.pages.insert(i + 1, clone);
-                          _pageIndex = i + 1;
-                          _selectedLayerId = null;
-                        });
-                        await _runWithSavingHud(
-                          savingTitle: 'Duplicating Page...',
-                          savedTitle: 'Page Duplicated',
-                          savedSubtitle: clone.title,
-                          action: () async {
-                            await _rehydrateProjectFilters(_project);
-                            await _saveCurrentProject(showToast: false);
-                          },
-                        );
-                      },
-                    ),
-                    if (_project.pages.length > 1)
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline,
-                            color: Colors.redAccent),
-                        onPressed: () {
-                          _pushUndoSnapshot();
-                          setState(() {
-                            _project.pages.removeAt(i);
-                            _pageIndex = 0;
-                            _selectedLayerId = null;
-                          });
-                        },
-                      ),
-                  ],
+                      Icon(Icons.chevron_right_rounded, color: _subColor),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          );
-        }),
+            );
+          }),
       ],
     );
   }
@@ -8666,7 +8740,6 @@ class _StudioScreenState extends State<StudioScreen>
     }
   }
 
-
   String _blendLabel(BlendMode b) {
     switch (b) {
       case BlendMode.srcOver:
@@ -8697,7 +8770,6 @@ class _StudioScreenState extends State<StudioScreen>
         return b.name;
     }
   }
-
 
   static final List<_PhotoEffectSpec> _photoEffectSpecs = [
     _PhotoEffectSpec(
@@ -8820,8 +8892,12 @@ class _StudioScreenState extends State<StudioScreen>
   ];
 
   Future<void> _pickCustomPreviewPhotoForEffects() async {
-    final picked = await ImagePicker()
-        .pickImage(source: ImageSource.gallery, imageQuality: 92);
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 2048,
+      maxHeight: 2048,
+      imageQuality: 85,
+    );
     if (picked == null || !mounted) return;
     setState(() => _customEffectPreviewPath = picked.path);
   }
@@ -8941,7 +9017,7 @@ class _StudioScreenState extends State<StudioScreen>
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 minimumSize: const Size(0, 32),
                 shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(9)),
+                    borderRadius: BorderRadius.circular(8)),
               ),
               icon:
                   Icon(Icons.photo_camera_outlined, size: 14, color: _brandNib),
@@ -8973,9 +9049,9 @@ class _StudioScreenState extends State<StudioScreen>
             final spec = _photoEffectSpecs[idx];
             return InkWell(
               onTap: () => _openProjectWithPhotoEffect(spec),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(12),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -8986,6 +9062,8 @@ class _StudioScreenState extends State<StudioScreen>
                               File(_customEffectPreviewPath!),
                               fit: BoxFit.cover,
                               gaplessPlayback: true,
+                              cacheWidth: 480,
+                              cacheHeight: 480,
                             )
                           : Image.asset(
                               spec.assetPath,
@@ -8997,7 +9075,7 @@ class _StudioScreenState extends State<StudioScreen>
                       decoration: BoxDecoration(
                         border:
                             Border.all(color: _borderColor.withOpacity(0.5)),
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(12),
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
@@ -9079,8 +9157,7 @@ class _StudioScreenState extends State<StudioScreen>
           _pageIndex = 0;
           _selectedLayerId = null;
           _panelKind = null;
-          _sheetExpanded = _sheetExpandedOnStudioEntry();
-          _sheetUserCollapsed = false;
+          _sheetExpanded = false;
           _sheetTall = false;
           _clearUndoHistory();
           _studioEntrySnapshot = (0, fresh.encode());
@@ -9099,6 +9176,7 @@ class _StudioScreenState extends State<StudioScreen>
   Widget _buildHomeView() {
     return QalamixHomeScreen(
       projects: _projects,
+      projectsLoading: _projectsLoading,
       thumbnailFor: (proj) => _projectThumbCache[proj.id],
       formatRelativeDay: _relativeDay,
       onCreate: _createNewProject,
@@ -9112,6 +9190,7 @@ class _StudioScreenState extends State<StudioScreen>
         _navIndex = 4;
         _docsTool = null;
       }),
+      onOpenPaperMaker: _openPaperMaker,
       // Phase 2 integration (W3 job entries): start a job directly
       // instead of opening the empty studio — Shop photo runs the BG
       // remover, Eid post opens the template, Status opens a blank 9:16.
@@ -9151,17 +9230,29 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
+  /// Paper Maker (research plan §8): opens My Papers. Reached from the
+  /// Docs hub card, the Home card, and the Create chooser.
+  void _openPaperMaker() {
+    unawaited(
+      Navigator.of(context).push(
+        QalamixPageRoute<void>(
+          page: const PaperListScreen(),
+        ),
+      ),
+    );
+  }
+
   Widget _buildDocsToolsView() {
-    // Relocated Fill / Sign & Seal / Docs: same views as before, only
+    // Relocated Sign & Seal / Docs: same views as before, only
     // their entry point moved from the main nav into this hub.
-    if (_docsTool == 'fill') return _buildQuickFillView();
+    // Quick Fill is NOT here — it lives only inside the Studio.
     if (_docsTool == 'sign') return _buildSignatureView();
-    if (_docsTool == 'docs') return _buildPagesView();
+    if (_docsTool == 'docs') return _buildScansView();
     return QalamixDocsToolsScreen(
       onScanner: _openDocumentScannerSheet,
-      onFill: () => _openDocsTool('fill'),
       onSignSeal: () => _openDocsTool('sign'),
       onDocuments: () => _openDocsTool('docs'),
+      onPaperMaker: _openPaperMaker,
       onProTap: _showProPaywall,
       onSettings: _openSettingsScreen,
       onHelp: _showQuickTourSheet,
@@ -9186,6 +9277,138 @@ class _StudioScreenState extends State<StudioScreen>
     setState(() => _docsTool = tool);
   }
 
+  DesignLayer? _quickFillLayerById(String id) {
+    for (final l in _page.layers) {
+      if (l.id == id) return l;
+    }
+    return null;
+  }
+
+  /// Quick Fill half-sheet (research plan §4, decision D3): at most 5
+  /// fields, one per row, labels above inputs, amber Done pinned at
+  /// the bottom, "Skip — edit on canvas" link. Text edits apply live
+  /// to the layers (the canvas behind the sheet updates in place);
+  /// layout and coordinates are never touched. Closing by any path
+  /// (Done / ✕ / swipe down / tap outside) keeps the edits — they are
+  /// already applied and autosaved — and remembers the values for the
+  /// next fresh template (see [_saveQuickFillLastUsed]).
+  /// Quick Fill sheet (Studio only, 29 Nov 2026, Huzaifa) — see
+  /// `quick_fill_sheet.dart` for the sheet itself. LIVE PREVIEW: a
+  /// small render of the current page sits at the top of the sheet
+  /// and refreshes (debounced 400 ms) whenever a value changes, so
+  /// the user sees the design update as they type. Renders use the
+  /// same `renderPagePngBytes` the export/thumbnail path uses — no
+  /// second engine. The first render fires immediately on open.
+  Future<void> _openQuickFillSheet() async {
+    final fillable = _page.layers
+        .where((l) => l.type == LayerType.text || l.type == LayerType.image)
+        .toList();
+    final shown = fillable.take(5).toList();
+    final preview = ValueNotifier<Uint8List?>(null);
+    Timer? debounce;
+    Future<void> refreshPreview() async {
+      final bytes = await renderPagePngBytes(
+        _page,
+        pixelRatio: 0.25,
+        maxLongestSide: 480,
+      );
+      if (bytes != null && bytes.isNotEmpty) preview.value = bytes;
+    }
+
+    void schedulePreviewRefresh() {
+      debounce?.cancel();
+      debounce = Timer(
+        const Duration(milliseconds: 400),
+        () => unawaited(refreshPreview()),
+      );
+    }
+
+    unawaited(refreshPreview());
+    await showQuickFillSheet(
+      context,
+      projectName: _project.name,
+      previewListenable: preview,
+      fields: [
+        for (final l in shown)
+          QuickFillField(
+            layerId: l.id,
+            name: l.name,
+            isImage: l.type == LayerType.image,
+            text: l.type == LayerType.text ? l.text : '',
+            isRtl: l.isRtl,
+            fontFamily: l.fontFamily,
+            fontWeight: l.fontWeight,
+          ),
+      ],
+      totalFieldCount: fillable.length,
+      thumbBuilder: (field) {
+        final layer = _quickFillLayerById(field.layerId);
+        if (layer == null) return const SizedBox.shrink();
+        return _quickFillLayerThumb(layer);
+      },
+      onTextChanged: (layerId, value) {
+        final layer = _quickFillLayerById(layerId);
+        if (layer == null) return;
+        setState(() {
+          layer.text = value;
+          if (_selectedLayerId == layer.id) _textController.text = value;
+        });
+        _scheduleAutosave();
+        schedulePreviewRefresh();
+      },
+      onReplaceImage: (layerId) async {
+        final layer = _quickFillLayerById(layerId);
+        if (layer == null) return;
+        await _replaceLayerImageKeepingConfig(layer);
+        schedulePreviewRefresh();
+      },
+    );
+    debounce?.cancel();
+    preview.dispose();
+    await _saveQuickFillLastUsed();
+  }
+
+  /// Quick Fill pre-fill (plan §4, D3): last-used values by layer
+  /// name, kept in the same flag-file store as the theme / font flags
+  /// — no new table, no new package. Written when the fill sheet
+  /// closes; applied when a fresh business template is filled, so a
+  /// shopkeeper's shop name and phone carry over to the next memo.
+  /// Lines are `layer name<TAB>value`; newlines in a value are
+  /// flattened to spaces.
+  static const _quickFillLastFile = 'qalamix_quickfill_last.txt';
+
+  Future<void> _saveQuickFillLastUsed() async {
+    final lines = <String>[];
+    for (final l in _page.layers) {
+      if (l.type == LayerType.text) {
+        final value = l.text.replaceAll('\n', ' ').trim();
+        if (value.isNotEmpty) lines.add('${l.name}\t$value');
+      }
+    }
+    await QalamixFlagStore.write(_quickFillLastFile, lines.join('\n'));
+  }
+
+  Future<void> _applyQuickFillLastUsed() async {
+    final raw = await QalamixFlagStore.read(_quickFillLastFile);
+    if (raw == null || raw.isEmpty) return;
+    final last = <String, String>{};
+    for (final line in raw.split('\n')) {
+      final tab = line.indexOf('\t');
+      if (tab <= 0) continue;
+      last[line.substring(0, tab)] = line.substring(tab + 1);
+    }
+    if (last.isEmpty || !mounted) return;
+    setState(() {
+      for (final l in _page.layers) {
+        if (l.type == LayerType.text) {
+          final value = last[l.name];
+          if (value != null && value.isNotEmpty) l.text = value;
+        }
+      }
+    });
+    _scheduleAutosave();
+  }
+
   /// Opens an existing project in the Studio — same steps as tapping a
   /// project card in the Projects list.
   /// First-run guided flow (Phase 2 integration, plan §"First-run
@@ -9207,9 +9430,8 @@ class _StudioScreenState extends State<StudioScreen>
       _compareOriginalFile = null;
       _studioEntrySnapshot = (0, proj.encode());
       _inStudio = true;
-      _sheetExpanded = _sheetExpandedOnStudioEntry();
+      _sheetExpanded = false;
       _sheetTall = false;
-      _sheetUserCollapsed = false;
     });
     await _rehydrateProjectFilters(proj);
   }
@@ -9217,7 +9439,23 @@ class _StudioScreenState extends State<StudioScreen>
   /// Grade 1: "Use template" — creates a blank portrait project named
   /// after the template and opens it in the Studio. Template content
   /// (real designs) comes later; the placeholder only starts the flow.
+  /// Business starters (Cash Memo / Letterhead / Urdu Sanad) are the
+  /// exception — they are REAL designs: using one loads its layers
+  /// (A4 992×1403) and pre-fills shop name / phone from the last
+  /// Quick Fill, so the shopkeeper's details carry over.
   Future<void> _useTemplate(String templateId) async {
+    const businessKinds = <String, String>{
+      'cash-memo': 'cash_memo',
+      'letterhead': 'letterhead',
+      'urdu-sanad': 'sanad',
+    };
+    final kind = businessKinds[templateId];
+    if (kind != null) {
+      await _loadBusinessTemplate(kind);
+      if (!mounted) return;
+      await _applyQuickFillLastUsed();
+      return;
+    }
     final now = DateTime.now().millisecondsSinceEpoch;
     final fresh = DesignProject(
       id: 'proj_tpl_$now',
@@ -9243,9 +9481,8 @@ class _StudioScreenState extends State<StudioScreen>
       _pageIndex = 0;
       _selectedLayerId = null;
       _panelKind = null;
-      _sheetExpanded = _sheetExpandedOnStudioEntry();
+      _sheetExpanded = false;
       _sheetTall = false;
-      _sheetUserCollapsed = false;
       _clearUndoHistory();
       _compareActive = false;
       _compareOriginalFile = null;
@@ -9262,13 +9499,26 @@ class _StudioScreenState extends State<StudioScreen>
   /// new project, then run the same on-device tool the Studio uses
   /// (ML Kit background remover / one-tap Enhance). No new engine code.
   Future<void> _openPhotoWithAiTool({required bool removeBackground}) async {
-    final picked = await _picker.pickImage(source: ImageSource.gallery);
+    final picked = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 2048,
+      maxHeight: 2048,
+      imageQuality: 85,
+    );
     if (picked == null) return;
     final permanentPath = await _persistPickedImageOffline(picked.path);
     final bytes = await File(permanentPath).readAsBytes();
-    final decoded = img.decodeImage(bytes);
-    final natW = (decoded?.width ?? 1080).toDouble();
-    final natH = (decoded?.height ?? 1080).toDouble();
+    // L3: dimensions come from the encoded header only (no full-res
+    // decode), and the canvas is capped at 2048 px longest side.
+    final dims = await _imageDimensionsFromBytes(bytes);
+    var natW = dims?.$1 ?? 1080;
+    var natH = dims?.$2 ?? 1080;
+    final longestSide = math.max(natW, natH);
+    if (longestSide > 2048) {
+      final factor = 2048 / longestSide;
+      natW *= factor;
+      natH *= factor;
+    }
     final now = DateTime.now().millisecondsSinceEpoch;
     final layerId = 'img_${DateTime.now().microsecondsSinceEpoch}';
     final fresh = DesignProject(
@@ -9351,13 +9601,12 @@ class _StudioScreenState extends State<StudioScreen>
                 const Expanded(
                   child: Text(
                     'My Projects',
-                    style:
-                        TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
                   ),
                 ),
                 InkWell(
                   onTap: _createNewProject,
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(20),
                   child: Container(
                     width: 36,
                     height: 36,
@@ -9376,7 +9625,7 @@ class _StudioScreenState extends State<StudioScreen>
                 const SizedBox(width: 8),
                 InkWell(
                   onTap: _importProjectFile,
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(20),
                   child: Container(
                     width: 36,
                     height: 36,
@@ -9398,7 +9647,7 @@ class _StudioScreenState extends State<StudioScreen>
                     _projectSelectMode = !_projectSelectMode;
                     if (!_projectSelectMode) _selectedProjectIds.clear();
                   }),
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(20),
                   child: Container(
                     width: 36,
                     height: 36,
@@ -9412,8 +9661,7 @@ class _StudioScreenState extends State<StudioScreen>
                     child: Icon(
                       Icons.checklist_rounded,
                       size: 20,
-                      color:
-                          _projectSelectMode ? Colors.white : _textColor,
+                      color: _projectSelectMode ? Colors.white : _textColor,
                     ),
                   ),
                 ),
@@ -9442,9 +9690,8 @@ class _StudioScreenState extends State<StudioScreen>
                       ),
                     ),
                     TextButton(
-                      onPressed: _selectedProjectIds.isEmpty
-                          ? null
-                          : _openBatchEdit,
+                      onPressed:
+                          _selectedProjectIds.isEmpty ? null : _openBatchEdit,
                       child: const Text('Batch edit'),
                     ),
                     TextButton(
@@ -9482,15 +9729,15 @@ class _StudioScreenState extends State<StudioScreen>
                 filled: true,
                 fillColor: _inputBg,
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                   borderSide: BorderSide(color: _borderColor),
                 ),
                 enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                   borderSide: BorderSide(color: _borderColor),
                 ),
                 focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                   borderSide: BorderSide(color: _amber),
                 ),
                 contentPadding:
@@ -9513,8 +9760,7 @@ class _StudioScreenState extends State<StudioScreen>
                 GridView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate:
-                      const SliverGridDelegateWithFixedCrossAxisCount(
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 2,
                     mainAxisSpacing: 10,
                     crossAxisSpacing: 10,
@@ -9566,14 +9812,10 @@ class _StudioScreenState extends State<StudioScreen>
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                 decoration: BoxDecoration(
-                  color: _projectSort == sorts[i].$1
-                      ? _amber
-                      : _chipBg,
+                  color: _projectSort == sorts[i].$1 ? _amber : _chipBg,
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(
-                    color: _projectSort == sorts[i].$1
-                        ? _amber
-                        : _borderColor,
+                    color: _projectSort == sorts[i].$1 ? _amber : _borderColor,
                   ),
                 ),
                 child: Text(
@@ -9581,9 +9823,8 @@ class _StudioScreenState extends State<StudioScreen>
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: _projectSort == sorts[i].$1
-                        ? Colors.white
-                        : _textColor,
+                    color:
+                        _projectSort == sorts[i].$1 ? Colors.white : _textColor,
                   ),
                 ),
               ),
@@ -9633,10 +9874,9 @@ class _StudioScreenState extends State<StudioScreen>
             style: FilledButton.styleFrom(
               backgroundColor: _amber,
               foregroundColor: _onInkPrimary,
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(11)),
+                  borderRadius: BorderRadius.circular(12)),
             ),
             onPressed: _createNewProject,
             icon: const Icon(Icons.add_rounded, size: 18),
@@ -9698,6 +9938,8 @@ class _StudioScreenState extends State<StudioScreen>
                           thumbBytes,
                           fit: BoxFit.cover,
                           gaplessPlayback: true,
+                          cacheWidth: 480,
+                          cacheHeight: 276,
                         )
                       : Container(
                           color: _amberTintBg,
@@ -9776,15 +10018,11 @@ class _StudioScreenState extends State<StudioScreen>
                           }
                         },
                         itemBuilder: (ctx) => const [
+                          PopupMenuItem(value: 'rename', child: Text('Rename')),
                           PopupMenuItem(
-                              value: 'rename', child: Text('Rename')),
-                          PopupMenuItem(
-                              value: 'duplicate',
-                              child: Text('Duplicate')),
-                          PopupMenuItem(
-                              value: 'share', child: Text('Share')),
-                          PopupMenuItem(
-                              value: 'delete', child: Text('Delete')),
+                              value: 'duplicate', child: Text('Duplicate')),
+                          PopupMenuItem(value: 'share', child: Text('Share')),
+                          PopupMenuItem(value: 'delete', child: Text('Delete')),
                         ],
                       ),
                     ],
@@ -10205,7 +10443,11 @@ class _StudioScreenState extends State<StudioScreen>
                                     max: 14.0,
                                     activeColor: _amber,
                                     onChanged: (v) {
-                                      setState(() => _sigPenWidth = v);
+                                      // L1: the modal rebuilds itself via
+                                      // setModalState; the studio behind
+                                      // it does not need to rebuild (and
+                                      // must not — that is all five tabs).
+                                      _sigPenWidth = v;
                                       setModalState(() {});
                                     },
                                   ),
@@ -10368,7 +10610,12 @@ class _StudioScreenState extends State<StudioScreen>
 
   Future<void> _pickScannedSignatureImage(ImageSource source) async {
     try {
-      final picked = await _picker.pickImage(source: source, imageQuality: 95);
+      final picked = await _picker.pickImage(
+        source: source,
+        maxWidth: 2048,
+        maxHeight: 2048,
+        imageQuality: 85,
+      );
       if (picked == null) return;
       setState(() {
         _sigScanRawPath = picked.path;
@@ -10605,12 +10852,12 @@ class _StudioScreenState extends State<StudioScreen>
       return Expanded(
         child: InkWell(
           onTap: () => setState(() => _sigMode = idx),
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
             decoration: BoxDecoration(
               color: sel ? _amberTintBg : Colors.transparent,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(12),
               border: sel ? Border.all(color: _amberTintBorder) : null,
             ),
             child: Column(
@@ -10661,7 +10908,7 @@ class _StudioScreenState extends State<StudioScreen>
                     height: 40,
                     decoration: BoxDecoration(
                       color: _amberTintBg,
-                      borderRadius: BorderRadius.circular(11),
+                      borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: _amberTintBorder),
                     ),
                     child: Icon(
@@ -10782,7 +11029,7 @@ class _StudioScreenState extends State<StudioScreen>
                                 horizontal: 7, vertical: 3),
                             decoration: BoxDecoration(
                               color: Colors.black.withOpacity(0.06),
-                              borderRadius: BorderRadius.circular(6),
+                              borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
                               _sigTransparentBg
@@ -10834,7 +11081,7 @@ class _StudioScreenState extends State<StudioScreen>
                     ],
                   ),
                   const SizedBox(height: 4),
-                  _sliderRow(
+                  _SliderRow(
                     'Size',
                     _sigFontSize,
                     42,
@@ -10842,7 +11089,7 @@ class _StudioScreenState extends State<StudioScreen>
                     (v) => setState(() => _sigFontSize = v),
                     onChangeEnd: (_) => _scheduleSignSealAutosave(),
                   ),
-                  _sliderRow(
+                  _SliderRow(
                     'Spacing',
                     _sigLetterSpacing,
                     -4,
@@ -10902,7 +11149,7 @@ class _StudioScreenState extends State<StudioScreen>
                         foregroundColor: _accentText,
                         padding: const EdgeInsets.symmetric(vertical: 11),
                         shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10)),
+                            borderRadius: BorderRadius.circular(12)),
                       ),
                       onPressed: _openFullScreenSignaturePad,
                       icon: const Icon(Icons.open_in_full_rounded, size: 17),
@@ -10961,7 +11208,7 @@ class _StudioScreenState extends State<StudioScreen>
                   const SizedBox(height: 8),
                   _buildSignaturePenSelector(
                       onChanged: _scheduleSignSealAutosave),
-                  _sliderRow(
+                  _SliderRow(
                     'Pen Size',
                     _sigPenWidth,
                     2,
@@ -11148,7 +11395,7 @@ class _StudioScreenState extends State<StudioScreen>
                             height: 54,
                             decoration: BoxDecoration(
                               color: _scannerTealBg,
-                              borderRadius: BorderRadius.circular(15),
+                              borderRadius: BorderRadius.circular(16),
                               border: Border.all(color: _scannerTealBorder),
                             ),
                             child: Icon(Icons.document_scanner_rounded,
@@ -11177,7 +11424,7 @@ class _StudioScreenState extends State<StudioScreen>
                                 backgroundColor: _inkPrimary,
                                 foregroundColor: _onInkPrimary,
                                 shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(11)),
+                                    borderRadius: BorderRadius.circular(12)),
                               ),
                               onPressed: _scanSignatureWithDocScanner,
                               icon: Icon(Icons.document_scanner_outlined,
@@ -11198,7 +11445,7 @@ class _StudioScreenState extends State<StudioScreen>
                                     side: BorderSide(color: _amberTintBorder),
                                     shape: RoundedRectangleBorder(
                                         borderRadius:
-                                            BorderRadius.circular(10)),
+                                            BorderRadius.circular(12)),
                                   ),
                                   onPressed: () => _pickScannedSignatureImage(
                                       ImageSource.camera),
@@ -11218,7 +11465,7 @@ class _StudioScreenState extends State<StudioScreen>
                                     side: BorderSide(color: _scannerTealBorder),
                                     shape: RoundedRectangleBorder(
                                         borderRadius:
-                                            BorderRadius.circular(10)),
+                                            BorderRadius.circular(12)),
                                   ),
                                   onPressed: () => _pickScannedSignatureImage(
                                       ImageSource.gallery),
@@ -11253,12 +11500,16 @@ class _StudioScreenState extends State<StudioScreen>
                           Center(
                             child: _sigScanShowOriginal
                                 ? Image.file(File(_sigScanRawPath!),
-                                    fit: BoxFit.contain)
+                                    fit: BoxFit.contain,
+                                    cacheWidth: 900,
+                                    cacheHeight: 900)
                                 : (_sigScanProcessedBytes != null
                                     ? Image.memory(
                                         _sigScanProcessedBytes!,
                                         fit: BoxFit.contain,
                                         gaplessPlayback: true,
+                                        cacheWidth: 900,
+                                        cacheHeight: 900,
                                       )
                                     : const SizedBox.shrink()),
                           ),
@@ -11271,7 +11522,7 @@ class _StudioScreenState extends State<StudioScreen>
                                     horizontal: 8, vertical: 4),
                                 decoration: BoxDecoration(
                                   color: Colors.black.withOpacity(0.75),
-                                  borderRadius: BorderRadius.circular(7),
+                                  borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: const Text(
                                   'Cleaning...',
@@ -11321,7 +11572,7 @@ class _StudioScreenState extends State<StudioScreen>
                       ],
                     ),
                     const SizedBox(height: 8),
-                    _sliderRow(
+                    _SliderRow(
                       'Paper Clean',
                       _sigScanSensitivity,
                       15,
@@ -11423,7 +11674,7 @@ class _StudioScreenState extends State<StudioScreen>
                       decoration: BoxDecoration(
                         color:
                             _stampTransparentBg ? paperPreviewBg : Colors.white,
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: const Color(0xFFCBD5E1)),
                       ),
                       child: CustomPaint(
@@ -12474,7 +12725,7 @@ class _StudioScreenState extends State<StudioScreen>
       isScrollControlled: true,
       backgroundColor: _panelBg,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) {
         return StatefulBuilder(
@@ -12595,7 +12846,7 @@ class _StudioScreenState extends State<StudioScreen>
                           height: 4,
                           decoration: BoxDecoration(
                             color: _mutedColor.withOpacity(0.4),
-                            borderRadius: BorderRadius.circular(2),
+                            borderRadius: BorderRadius.circular(999),
                           ),
                         ),
                       ),
@@ -12607,7 +12858,7 @@ class _StudioScreenState extends State<StudioScreen>
                             height: 38,
                             decoration: BoxDecoration(
                               color: _amber.withOpacity(0.16),
-                              borderRadius: BorderRadius.circular(10),
+                              borderRadius: BorderRadius.circular(12),
                             ),
                             child: Icon(Icons.font_download_rounded,
                                 color: _accentText, size: 20),
@@ -12661,7 +12912,7 @@ class _StudioScreenState extends State<StudioScreen>
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 12, vertical: 13),
                               shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10)),
+                                  borderRadius: BorderRadius.circular(12)),
                             ),
                             onPressed: () =>
                                 _importLocalFontFromDevice(setModalState),
@@ -12682,7 +12933,7 @@ class _StudioScreenState extends State<StudioScreen>
                         ),
                         onChanged: (_) => setModalState(() {}),
                       ),
-                      _sliderRow('Preview Size', previewSize, 14, 38,
+                      _SliderRow('Preview Size', previewSize, 14, 38,
                           (v) => setModalState(() => previewSize = v)),
                       const SizedBox(height: 6),
                       SingleChildScrollView(
@@ -12720,7 +12971,7 @@ class _StudioScreenState extends State<StudioScreen>
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
                             color: _inputBg,
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(12),
                             border: Border.all(
                               color: installed
                                   ? _amber.withOpacity(0.45)
@@ -12748,7 +12999,7 @@ class _StudioScreenState extends State<StudioScreen>
                                           ? const Color(0xFF10B981)
                                               .withOpacity(0.16)
                                           : _chipBg,
-                                      borderRadius: BorderRadius.circular(6),
+                                      borderRadius: BorderRadius.circular(8),
                                     ),
                                     child: Text(
                                       installed
@@ -12772,7 +13023,7 @@ class _StudioScreenState extends State<StudioScreen>
                                     horizontal: 10, vertical: 10),
                                 decoration: BoxDecoration(
                                   color: _cardBg,
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(12),
                                   border: Border.all(color: _borderColor),
                                 ),
                                 child: Text(
@@ -12802,7 +13053,7 @@ class _StudioScreenState extends State<StudioScreen>
                                             vertical: 9),
                                         shape: RoundedRectangleBorder(
                                             borderRadius:
-                                                BorderRadius.circular(9)),
+                                                BorderRadius.circular(12)),
                                       ),
                                       onPressed: () async {
                                         await _installOrApplyCatalogFont(entry);
@@ -12832,7 +13083,7 @@ class _StudioScreenState extends State<StudioScreen>
                                             horizontal: 12, vertical: 9),
                                         shape: RoundedRectangleBorder(
                                             borderRadius:
-                                                BorderRadius.circular(9)),
+                                                BorderRadius.circular(8)),
                                       ),
                                       onPressed: () =>
                                           _downloadFontFileToDevice(entry),
@@ -12870,7 +13121,7 @@ class _StudioScreenState extends State<StudioScreen>
       isScrollControlled: true,
       backgroundColor: _panelBg,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) {
         return StatefulBuilder(
@@ -13127,7 +13378,7 @@ class _StudioScreenState extends State<StudioScreen>
                           height: 4,
                           decoration: BoxDecoration(
                             color: _mutedColor.withOpacity(0.4),
-                            borderRadius: BorderRadius.circular(2),
+                            borderRadius: BorderRadius.circular(999),
                           ),
                         ),
                       ),
@@ -13139,7 +13390,7 @@ class _StudioScreenState extends State<StudioScreen>
                             height: 40,
                             decoration: BoxDecoration(
                               color: _scannerTealBg,
-                              borderRadius: BorderRadius.circular(11),
+                              borderRadius: BorderRadius.circular(12),
                               border: Border.all(color: _scannerTealBorder),
                             ),
                             child: Icon(Icons.document_scanner_rounded,
@@ -13177,7 +13428,7 @@ class _StudioScreenState extends State<StudioScreen>
                             foregroundColor: _onInkPrimary,
                             padding: const EdgeInsets.symmetric(vertical: 13),
                             shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(11)),
+                                borderRadius: BorderRadius.circular(12)),
                           ),
                           onPressed: localBusy ? null : runDocumentScanner,
                           icon: Icon(Icons.document_scanner_outlined,
@@ -13243,7 +13494,7 @@ class _StudioScreenState extends State<StudioScreen>
                             color: _isDark
                                 ? const Color(0xFF0A0C0F)
                                 : const Color(0xFFF1F5F9),
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: _borderColor),
                           ),
                           clipBehavior: Clip.antiAlias,
@@ -13254,6 +13505,8 @@ class _StudioScreenState extends State<StudioScreen>
                                   activePage.previewBytes,
                                   fit: BoxFit.contain,
                                   gaplessPlayback: true,
+                                  cacheWidth: 1080,
+                                  cacheHeight: 1440,
                                 ),
                               ),
                               Positioned(
@@ -13294,7 +13547,7 @@ class _StudioScreenState extends State<StudioScreen>
                                   width: 58,
                                   margin: const EdgeInsets.only(right: 8),
                                   decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(10),
+                                    borderRadius: BorderRadius.circular(12),
                                     border: Border.all(
                                       color: sel ? _amber : _borderColor,
                                       width: sel ? 2.2 : 1,
@@ -13305,7 +13558,9 @@ class _StudioScreenState extends State<StudioScreen>
                                     fit: StackFit.expand,
                                     children: [
                                       Image.memory(pg.previewBytes,
-                                          fit: BoxFit.cover),
+                                          fit: BoxFit.cover,
+                                          cacheWidth: 300,
+                                          cacheHeight: 300),
                                       Positioned(
                                         bottom: 3,
                                         left: 3,
@@ -13365,7 +13620,7 @@ class _StudioScreenState extends State<StudioScreen>
                                       horizontal: 12, vertical: 10),
                                   side: BorderSide(color: _borderColor),
                                   shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(10)),
+                                      borderRadius: BorderRadius.circular(12)),
                                 ),
                                 onPressed: localBusy
                                     ? null
@@ -13392,7 +13647,7 @@ class _StudioScreenState extends State<StudioScreen>
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 13),
                                   shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(11)),
+                                      borderRadius: BorderRadius.circular(12)),
                                 ),
                                 onPressed:
                                     localBusy ? null : downloadScannerPdf,
@@ -13418,7 +13673,7 @@ class _StudioScreenState extends State<StudioScreen>
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 13),
                                   shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(11)),
+                                      borderRadius: BorderRadius.circular(12)),
                                 ),
                                 onPressed: localBusy ? null : saveScannerJpeg,
                                 icon: const Icon(Icons.download_rounded,
@@ -13444,7 +13699,7 @@ class _StudioScreenState extends State<StudioScreen>
                                       const EdgeInsets.symmetric(vertical: 11),
                                   side: BorderSide(color: _borderColor),
                                   shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(11)),
+                                      borderRadius: BorderRadius.circular(12)),
                                 ),
                                 onPressed: localBusy
                                     ? null
@@ -13476,7 +13731,7 @@ class _StudioScreenState extends State<StudioScreen>
                                   side: BorderSide(color: _amberTintBorder),
                                   foregroundColor: _brandNibInk,
                                   shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(11)),
+                                      borderRadius: BorderRadius.circular(12)),
                                 ),
                                 onPressed:
                                     localBusy ? null : sendScannedToStudio,

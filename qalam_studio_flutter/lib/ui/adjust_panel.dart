@@ -7,17 +7,23 @@ const _amberDark = Color(0xFFB45309);
 
 /// Compact Adjust panel — mockup screen ⑩.
 ///
-/// Seven chips (Brightness / Contrast / Saturation / Warmth / Highlights /
-/// Shadows / Sharpness) over one big centre-zero slider (-100…+100) with a
-/// value badge ("+25"). A chip that has been changed shows a dot under it.
-/// "↺ Reset" returns every value to 0.
+/// Four chips (Brightness / Contrast / Saturation / Warmth) over one big
+/// centre-zero slider (-100…+100) with a value badge ("+25"). A chip that
+/// has been changed shows a dot under it. "↺ Reset" returns every value
+/// to 0.
+///
+/// Highlights / Shadows / Sharpness are NOT shown: they have no field in
+/// [FilterSettings] and no pixel-pipeline pass yet, so showing their
+/// sliders would move a control that changes nothing (Fix #3). They come
+/// back with the 3 Dec engine — add them to [keys]/[labels] then, no
+/// other panel change needed.
 ///
 /// The panel is UI + value mapping only. Pixel processing stays in the
 /// existing pipeline (`FilterSettings` + `buildLayerColorFilter`).
 ///
 /// Wiring — the existing Adjust inspector (tab 2 in `studio_screen.dart`)
 /// already drives `targetImg.filters` (a [FilterSettings]). The coordinator
-/// keeps a `Map<String, double>` of these seven keys and, on change, applies
+/// keeps a `Map<String, double>` of these four keys and, on change, applies
 /// [AdjustPanel.toFilterSettings]:
 ///
 /// ```dart
@@ -47,12 +53,6 @@ const _amberDark = Color(0xFFB45309);
 /// * saturation: -100…+100 → 0.0…2.0  (inspector: 0…200, ×100)
 /// * warmth:     0…+100   → sepia 0…1 (inspector: 0…100, ×100; negative
 ///   warmth has no sepia equivalent, so it clamps to 0)
-///
-/// **Not yet backed by the pipeline:** Highlights, Shadows and Sharpness
-/// have no field in [FilterSettings] today, so [toFilterSettings] ignores
-/// them. The panel still stores and reports them in the values map, and the
-/// coordinator can wire them in on 3 Dec once the pixel pipeline supports
-/// them — no panel change needed.
 class AdjustPanel extends StatefulWidget {
   const AdjustPanel({
     super.key,
@@ -76,9 +76,6 @@ class AdjustPanel extends StatefulWidget {
     'contrast',
     'saturation',
     'warmth',
-    'highlights',
-    'shadows',
-    'sharpness',
   ];
 
   static const Map<String, String> labels = <String, String>{
@@ -86,9 +83,6 @@ class AdjustPanel extends StatefulWidget {
     'contrast': 'Contrast',
     'saturation': 'Saturation',
     'warmth': 'Warmth',
-    'highlights': 'Highlights',
-    'shadows': 'Shadows',
-    'sharpness': 'Sharpness',
   };
 
   /// All zeros — the neutral starting point.
@@ -97,21 +91,16 @@ class AdjustPanel extends StatefulWidget {
 
   /// Builds a values map from the layer's current [FilterSettings], so the
   /// panel can open showing what the inspector already has.
-  /// Highlights / Shadows / Sharpness have no source field and read as 0.
   static Map<String, double> fromFilterSettings(FilterSettings f) {
     return <String, double>{
       'brightness': ((f.brightness - 1.0) / 0.6 * 100).clamp(-100.0, 100.0),
       'contrast': ((f.contrast - 1.0) / 0.8 * 100).clamp(-100.0, 100.0),
       'saturation': ((f.saturate - 1.0) * 100).clamp(-100.0, 100.0),
       'warmth': (f.sepia * 100).clamp(0.0, 100.0),
-      'highlights': 0.0,
-      'shadows': 0.0,
-      'sharpness': 0.0,
     };
   }
 
   /// Maps a values map onto [FilterSettings] using the inspector's ranges.
-  /// Highlights / Shadows / Sharpness are ignored (no backing field yet).
   static FilterSettings toFilterSettings(Map<String, double> values) {
     final b = (values['brightness'] ?? 0.0).clamp(-100.0, 100.0);
     final c = (values['contrast'] ?? 0.0).clamp(-100.0, 100.0);
@@ -134,8 +123,7 @@ class _AdjustPanelState extends State<AdjustPanel> {
 
   double _value(String key) => widget.values[key] ?? 0.0;
 
-  bool get _hasChanges =>
-      AdjustPanel.keys.any((k) => (_value(k)).abs() > 0.5);
+  bool get _hasChanges => AdjustPanel.keys.any((k) => (_value(k)).abs() > 0.5);
 
   String _badge(double v) {
     if (v.abs() < 0.5) return '0';
@@ -246,8 +234,7 @@ class _AdjustPanelState extends State<AdjustPanel> {
               ),
             ),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               decoration: BoxDecoration(
                 color: _amber.withOpacity(0.16),
                 borderRadius: BorderRadius.circular(999),

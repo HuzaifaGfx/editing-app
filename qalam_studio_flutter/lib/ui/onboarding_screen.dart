@@ -252,7 +252,7 @@ class _WelcomePage extends StatelessWidget {
             width: 72,
             height: 72,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(22),
+              borderRadius: BorderRadius.circular(20),
               border: Border.all(color: colors.outlineVariant),
             ),
             clipBehavior: Clip.antiAlias,
@@ -313,7 +313,7 @@ class _WelcomePage extends StatelessWidget {
                 foregroundColor: const Color(0xFF1C1917),
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                 ),
               ),
               child: const Text(
@@ -358,7 +358,7 @@ class _BenefitRow extends StatelessWidget {
           height: 34,
           decoration: BoxDecoration(
             color: const Color(0xFFF59E0B).withOpacity(0.14),
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
           ),
           child: Icon(icon, size: 18, color: const Color(0xFFB45309)),
         ),
@@ -459,7 +459,7 @@ class _PickPage extends StatelessWidget {
           // Template-first, but never forced: blank canvas below.
           InkWell(
             onTap: () => onPick(OnboardingPick.blankCanvas),
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
             child: Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(
@@ -468,7 +468,7 @@ class _PickPage extends StatelessWidget {
               ),
               decoration: BoxDecoration(
                 border: Border.all(color: colors.outlineVariant),
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -529,13 +529,13 @@ class _PickCard extends StatelessWidget {
 
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: colors.surface,
           border: Border.all(color: colors.outlineVariant),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -778,7 +778,7 @@ class _CoachMarksOverlayState extends State<CoachMarksOverlay> {
                         foregroundColor: const Color(0xFF1C1917),
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(12),
                         ),
                       ),
                       child: Text(

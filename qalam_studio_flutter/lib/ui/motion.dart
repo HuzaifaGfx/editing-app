@@ -16,6 +16,7 @@
 //   AnimatedContainer(duration: QalamixSpring.standard, ...)
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// Shared spring curves and durations for Qalamix motion.
 ///
@@ -52,25 +53,23 @@ class QalamixSpring {
 
 /// Press-down scale with a spring back.
 ///
-/// Wraps any child; on press it shrinks to [scale] (default 0.96) and
-/// on release springs back with [QalamixSpring.springSnappy]. Works
-/// with any [onTap] handler — it only adds the motion, it does not
-/// swallow taps.
+/// Wraps any child; on press it shrinks to [scale] (default 0.95) and
+/// on release springs back with [curve]. Works with any [onTap]
+/// handler — it only adds the motion, it does not swallow taps.
+/// With [onTap] null the child keeps its own tap handling and only
+/// gets the press feedback (outer `onTapDown` fires before the inner
+/// gesture wins the arena, so nested InkWells still scale).
 ///
-/// ```dart
-/// SpringScale(
-///   onTap: () => _openTemplate(template),
-///   child: TemplateCard(template: template),
-/// )
-/// ```
+/// Defaults follow the research plan §7.3 press row: 100–120 ms,
+/// `Curves.easeOut`, 1.0 → 0.95.
 class SpringScale extends StatefulWidget {
   const SpringScale({
     super.key,
     required this.child,
     this.onTap,
-    this.scale = 0.96,
-    this.duration = QalamixSpring.fast,
-    this.curve = QalamixSpring.springSnappy,
+    this.scale = 0.95,
+    this.duration = const Duration(milliseconds: 120),
+    this.curve = Curves.easeOut,
   });
 
   /// The widget that scales on press.
@@ -80,7 +79,7 @@ class SpringScale extends StatefulWidget {
   /// still gets press feedback but no tap action.
   final VoidCallback? onTap;
 
-  /// Scale while pressed. 0.96 is a subtle press; go lower (0.92)
+  /// Scale while pressed. 0.95 is a subtle press; go lower (0.92)
   /// only for large hero buttons.
   final double scale;
 
@@ -145,8 +144,7 @@ class QalamixPageRoute<T> extends PageRouteBuilder<T> {
           reverseTransitionDuration: const Duration(milliseconds: 250),
           transitionsBuilder: (_, animation, __, child) {
             final CurveTween curveTween = CurveTween(curve: curve);
-            final Animation<double> curved =
-                animation.drive(curveTween);
+            final Animation<double> curved = animation.drive(curveTween);
             final Animation<Offset> slide = Tween<Offset>(
               begin: const Offset(1, 0),
               end: Offset.zero,
@@ -164,4 +162,192 @@ class QalamixPageRoute<T> extends PageRouteBuilder<T> {
             );
           },
         );
+}
+
+/// Slider detent haptics (research plan §7.3): a light click when a
+/// slider crosses a snap point — never on every tick.
+///
+/// Call from a slider's `onChanged` with the previous and new values;
+/// fires [HapticFeedback.selectionClick] at most once per detent per
+/// crossing. A detent exactly equal to either endpoint never fires
+/// (the value starts there, it does not cross it).
+class QalamixDetentHaptics {
+  QalamixDetentHaptics._();
+
+  static void maybeClick({
+    required double previous,
+    required double next,
+    required List<double> detents,
+  }) {
+    if (detents.isEmpty || previous == next) return;
+    for (final d in detents) {
+      final crossed =
+          (previous < d && next >= d) || (previous > d && next <= d);
+      if (crossed && previous != d) {
+        HapticFeedback.selectionClick();
+        return;
+      }
+    }
+  }
+}
+
+/// Skeleton shimmer block (research plan §7.3/§7.4): a calm
+/// 1000 ms-loop linear-gradient shimmer over a rounded rect, hand
+/// built with a translating gradient — no `BackdropFilter`, no blur,
+/// no package. Use the same size as the content that will replace it
+/// so there is no layout shift when the real content arrives.
+class QalamixSkeleton extends StatefulWidget {
+  const QalamixSkeleton({
+    super.key,
+    this.width,
+    this.height,
+    this.borderRadius = 12,
+    this.baseColor = const Color(0xFFE7E5E4),
+    this.highlightColor = const Color(0xFFF5F5F4),
+  });
+
+  final double? width;
+  final double? height;
+  final double borderRadius;
+  final Color baseColor;
+  final Color highlightColor;
+
+  @override
+  State<QalamixSkeleton> createState() => _QalamixSkeletonState();
+}
+
+class _QalamixSkeletonState extends State<QalamixSkeleton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1000),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(widget.borderRadius),
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          // The bright band slides left → right across the block once
+          // per loop; the gradient itself is linear only (§7.3).
+          final x = -1.5 + 3.0 * _controller.value;
+          return Container(
+            width: widget.width,
+            height: widget.height,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment(x, 0),
+                end: Alignment(x + 1.0, 0),
+                colors: <Color>[
+                  widget.baseColor,
+                  widget.highlightColor,
+                  widget.baseColor,
+                ],
+                stops: const <double>[0.0, 0.5, 1.0],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// One-time staggered entrance (research plan §7.3): fades + slides a
+/// grid/list item in on first mount — 250 ms, `Curves.easeOutCubic`,
+/// delayed by `index * 40 ms` (stagger 30–50 ms, max ~6 items: callers
+/// clamp the index). The animation runs once in `initState`; rebuilds
+/// never replay it. For lazily built lists (e.g. `GridView.builder`)
+/// pass [onceKey]: the key is remembered process-wide, so an item that
+/// scrolls out and back in is never animated twice.
+class QalamixStaggeredEntrance extends StatefulWidget {
+  const QalamixStaggeredEntrance({
+    super.key,
+    required this.index,
+    required this.child,
+    this.onceKey,
+  });
+
+  final int index;
+  final Widget child;
+
+  /// Process-wide once-key (e.g. a template id). Null = animate on
+  /// every first mount of this widget instance.
+  final String? onceKey;
+
+  @override
+  State<QalamixStaggeredEntrance> createState() =>
+      _QalamixStaggeredEntranceState();
+}
+
+class _QalamixStaggeredEntranceState extends State<QalamixStaggeredEntrance>
+    with SingleTickerProviderStateMixin {
+  static final Set<String> _playedKeys = <String>{};
+
+  late final AnimationController _controller;
+  late final Animation<double> _opacity;
+  late final Animation<double> _slide;
+  late final bool _alreadyPlayed;
+
+  @override
+  void initState() {
+    super.initState();
+    _alreadyPlayed =
+        widget.onceKey != null && _playedKeys.contains(widget.onceKey);
+    if (widget.onceKey != null) _playedKeys.add(widget.onceKey!);
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 250),
+    );
+    final curved = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+    );
+    _opacity = Tween<double>(begin: 0, end: 1).animate(curved);
+    _slide = Tween<double>(begin: 8, end: 0).animate(curved);
+    final delay = Duration(milliseconds: (widget.index.clamp(0, 5)) * 40);
+    Future.delayed(delay, () {
+      if (mounted) _controller.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Already played (scroll recycling with onceKey): render the child
+    // directly, no animation at all.
+    if (_alreadyPlayed) return widget.child;
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        return Opacity(
+          opacity: _opacity.value,
+          child: Transform.translate(
+            offset: Offset(0, _slide.value),
+            child: child,
+          ),
+        );
+      },
+      child: widget.child,
+    );
+  }
 }

@@ -69,14 +69,21 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
 
   bool get _isDark => Theme.of(context).brightness == Brightness.dark;
   Color get _panelBg => _isDark ? const Color(0xFF1E222B) : Colors.white;
-  Color get _cardBg => _isDark ? const Color(0xFF161920) : const Color(0xFFFAF8F4);
-  Color get _borderColor => _isDark ? const Color(0xFF2C313C) : const Color(0xFFE7E2D8);
-  Color get _textColor => _isDark ? const Color(0xFFF8FAFC) : const Color(0xFF1C1917);
-  Color get _subColor => _isDark ? const Color(0xFF94A3B8) : const Color(0xFF57534E);
-  Color get _amber => _isDark ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B);
-  Color get _amberTintBg =>
-      _isDark ? const Color(0xFFF59E0B).withOpacity(0.18) : const Color(0xFFFFF6E0);
-  Color get _accentText => _isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
+  Color get _cardBg =>
+      _isDark ? const Color(0xFF161920) : const Color(0xFFFAF8F4);
+  Color get _borderColor =>
+      _isDark ? const Color(0xFF2C313C) : const Color(0xFFE7E2D8);
+  Color get _textColor =>
+      _isDark ? const Color(0xFFF8FAFC) : const Color(0xFF1C1917);
+  Color get _subColor =>
+      _isDark ? const Color(0xFF94A3B8) : const Color(0xFF57534E);
+  Color get _amber =>
+      _isDark ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B);
+  Color get _amberTintBg => _isDark
+      ? const Color(0xFFF59E0B).withOpacity(0.18)
+      : const Color(0xFFFFF6E0);
+  Color get _accentText =>
+      _isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
 
   @override
   void dispose() {
@@ -107,8 +114,12 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
   }
 
   void _createProject() {
-    final parsedW = (double.tryParse(_wCtrl.text.trim()) ?? _width).clamp(200.0, 4096.0).toDouble();
-    final parsedH = (double.tryParse(_hCtrl.text.trim()) ?? _height).clamp(200.0, 4096.0).toDouble();
+    final parsedW = (double.tryParse(_wCtrl.text.trim()) ?? _width)
+        .clamp(200.0, 4096.0)
+        .toDouble();
+    final parsedH = (double.tryParse(_hCtrl.text.trim()) ?? _height)
+        .clamp(200.0, 4096.0)
+        .toDouble();
     final rawName = _nameCtrl.text.trim();
     final name = rawName.isEmpty ? 'Untitled' : rawName;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -164,7 +175,7 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
                       color: selected
                           ? _amber.withOpacity(0.22)
                           : (_isDark ? const Color(0xFF262B36) : Colors.white),
-                      borderRadius: BorderRadius.circular(3),
+                      borderRadius: BorderRadius.circular(8),
                       border: Border.all(
                         color: selected ? _amber : _subColor.withOpacity(0.55),
                         width: 1.4,
@@ -209,7 +220,7 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
     return Container(
       decoration: BoxDecoration(
         color: _panelBg,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       ),
       padding: EdgeInsets.fromLTRB(16, 10, 16, 16 + bottomInset),
       child: SingleChildScrollView(
@@ -223,7 +234,7 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
                 height: 4,
                 decoration: BoxDecoration(
                   color: _borderColor,
-                  borderRadius: BorderRadius.circular(2),
+                  borderRadius: BorderRadius.circular(999),
                 ),
               ),
             ),
@@ -259,7 +270,8 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
             const SizedBox(height: 14),
             Text(
               'Paper',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _subColor),
+              style: TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w700, color: _subColor),
             ),
             const SizedBox(height: 7),
             Row(
@@ -274,7 +286,8 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
             const SizedBox(height: 12),
             Text(
               'Screen',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _subColor),
+              style: TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w700, color: _subColor),
             ),
             const SizedBox(height: 7),
             Row(
@@ -289,7 +302,8 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
             const SizedBox(height: 12),
             Text(
               'Custom W / H (200–4096)',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _subColor),
+              style: TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w700, color: _subColor),
             ),
             const SizedBox(height: 7),
             Row(
@@ -316,7 +330,8 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
             const SizedBox(height: 14),
             Text(
               'Paper Color',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _subColor),
+              style: TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w700, color: _subColor),
             ),
             const SizedBox(height: 8),
             Row(
@@ -331,7 +346,7 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
                       height: 42,
                       decoration: BoxDecoration(
                         color: c,
-                        borderRadius: BorderRadius.circular(11),
+                        borderRadius: BorderRadius.circular(12),
                         border: Border.all(
                           color: sel ? _amber : _borderColor,
                           width: sel ? 2.5 : 1.2,
@@ -341,7 +356,9 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
                           ? Icon(
                               Icons.check_rounded,
                               size: 18,
-                              color: c.computeLuminance() > 0.5 ? Colors.black : Colors.white,
+                              color: c.computeLuminance() > 0.5
+                                  ? Colors.black
+                                  : Colors.white,
                             )
                           : null,
                     ),
@@ -356,7 +373,8 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xFFF59E0B),
                   foregroundColor: const Color(0xFF1C1917),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
                 ),
                 onPressed: _createProject,
                 child: const Text(
@@ -369,12 +387,15 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
             Center(
               child: TextButton.icon(
                 onPressed: () {
-                  Navigator.of(context).pop(const NewProjectSheetResult(openPdf: true));
+                  Navigator.of(context)
+                      .pop(const NewProjectSheetResult(openPdf: true));
                 },
-                icon: Icon(Icons.picture_as_pdf_outlined, size: 18, color: _accentText),
+                icon: Icon(Icons.picture_as_pdf_outlined,
+                    size: 18, color: _accentText),
                 label: Text(
                   'Open a PDF',
-                  style: TextStyle(fontWeight: FontWeight.w700, color: _accentText),
+                  style: TextStyle(
+                      fontWeight: FontWeight.w700, color: _accentText),
                 ),
               ),
             ),

@@ -25,7 +25,7 @@ class TemplateDetailData {
     this.layerCount = 2,
     this.description =
         'Change the name and photo — the rest of the design is ready. '
-        'Text, colour and font can all be changed in the editor.',
+            'Text, colour and font can all be changed in the editor.',
     this.urduText = 'عید مبارک',
     this.englishTitle = '',
     this.urduFontFamily = 'NotoNastaliqUrdu',
@@ -129,8 +129,7 @@ class TemplateDetailScreen extends StatefulWidget {
       QalamixFlagStore.readBool('qalamix_fav_template_$templateId.txt');
 
   static Future<void> setFavourite(String templateId, bool value) =>
-      QalamixFlagStore.writeBool(
-          'qalamix_fav_template_$templateId.txt', value);
+      QalamixFlagStore.writeBool('qalamix_fav_template_$templateId.txt', value);
 
   @override
   State<TemplateDetailScreen> createState() => _TemplateDetailScreenState();
@@ -164,8 +163,8 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
 
   void _shuffleStyle() {
     final random = math.Random();
-    final name = TemplateDetailScreen.styleNames[
-        random.nextInt(TemplateDetailScreen.styleNames.length)];
+    final name = TemplateDetailScreen
+        .styleNames[random.nextInt(TemplateDetailScreen.styleNames.length)];
     _pickStyle(name);
   }
 
@@ -203,80 +202,86 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                   children: [
                     AspectRatio(
                       aspectRatio: 4 / 5,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(20),
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: <Color>[
-                              data.base,
-                              data.accent,
-                            ],
+                      // Phase E (§7.3 Hero): the thumbnail flies here
+                      // from the Templates grid card (same tag there).
+                      child: Hero(
+                        tag: 'template-${data.id}',
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(20),
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: <Color>[
+                                data.base,
+                                data.accent,
+                              ],
+                            ),
                           ),
-                        ),
-                        child: Stack(
-                          children: [
-                            Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    data.urduText,
-                                    textDirection: TextDirection.rtl,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontFamily: data.urduFontFamily,
-                                      fontSize: 30,
-                                      // Nastaliq-safe: tall line-height,
-                                      // NO letter-spacing.
-                                      height: 2.0,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                  Container(
-                                    width: 44,
-                                    height: 3,
-                                    margin: const EdgeInsets.symmetric(
-                                        vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withOpacity(0.85),
-                                      borderRadius: BorderRadius.circular(99),
-                                    ),
-                                  ),
-                                  if (data.englishTitle.isNotEmpty)
+                          child: Stack(
+                            children: [
+                              Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
                                     Text(
-                                      data.englishTitle,
-                                      style: const TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w800,
+                                      data.urduText,
+                                      textDirection: TextDirection.rtl,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontFamily: data.urduFontFamily,
+                                        fontSize: 30,
+                                        // Nastaliq-safe: tall line-height,
+                                        // NO letter-spacing.
+                                        height: 2.0,
                                         color: Colors.white,
                                       ),
                                     ),
-                                ],
-                              ),
-                            ),
-                            Positioned(
-                              top: 10,
-                              right: 10,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withOpacity(0.45),
-                                  borderRadius: BorderRadius.circular(999),
+                                    Container(
+                                      width: 44,
+                                      height: 3,
+                                      margin: const EdgeInsets.symmetric(
+                                          vertical: 8),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withOpacity(0.85),
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                      ),
+                                    ),
+                                    if (data.englishTitle.isNotEmpty)
+                                      Text(
+                                        data.englishTitle,
+                                        style: const TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                  ],
                                 ),
-                                child: Text(
-                                  data.isPro ? '👑 PRO' : 'FREE',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                    color: Colors.white,
+                              ),
+                              Positioned(
+                                top: 10,
+                                right: 10,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withOpacity(0.45),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    data.isPro ? '👑 PRO' : 'FREE',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -327,8 +332,7 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                                       label: Text(style),
                                       selected: _selectedStyle == style,
                                       onSelected: (_) => _pickStyle(style),
-                                      selectedColor:
-                                          _amber.withOpacity(0.2),
+                                      selectedColor: _amber.withOpacity(0.2),
                                       backgroundColor: colorScheme.surface,
                                       side: BorderSide(
                                         color: _selectedStyle == style
@@ -349,8 +353,7 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                                   selected: false,
                                   onSelected: (_) => _shuffleStyle(),
                                   backgroundColor: colorScheme.surface,
-                                  side: BorderSide(
-                                      color: colorScheme.outline),
+                                  side: BorderSide(color: colorScheme.outline),
                                   labelStyle: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
@@ -389,33 +392,37 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                               child: InkWell(
                                 onTap: widget.onRelatedTap == null
                                     ? null
-                                    : () =>
-                                        widget.onRelatedTap!(related),
-                                borderRadius: BorderRadius.circular(14),
+                                    : () => widget.onRelatedTap!(related),
+                                borderRadius: BorderRadius.circular(12),
                                 child: AspectRatio(
                                   aspectRatio: 1,
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(14),
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                        colors: <Color>[
-                                          related.base,
-                                          related.accent,
-                                        ],
+                                  // Phase E (§7.3 Hero): a related
+                                  // thumbnail flies to its own detail.
+                                  child: Hero(
+                                    tag: 'template-${related.id}',
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(12),
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: <Color>[
+                                            related.base,
+                                            related.accent,
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    alignment: Alignment.bottomLeft,
-                                    padding: const EdgeInsets.all(8),
-                                    child: Text(
-                                      related.name,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white,
+                                      alignment: Alignment.bottomLeft,
+                                      padding: const EdgeInsets.all(8),
+                                      child: Text(
+                                        related.name,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -446,8 +453,7 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                   ),
                   child: const Text(
                     'Use this template →',
-                    style:
-                        TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                   ),
                 ),
               ),

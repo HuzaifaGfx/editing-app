@@ -295,6 +295,8 @@ class _ObjectEraserScreenState extends State<ObjectEraserScreen> {
                   child: Image.memory(
                     widget.imageBytes,
                     fit: BoxFit.contain,
+                    cacheWidth: 1080,
+                    cacheHeight: 1440,
                   ),
                 ),
                 Positioned.fill(

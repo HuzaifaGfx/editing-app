@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'motion.dart';
 import 'template_data.dart';
 
 const _amber = Color(0xFFF59E0B);
@@ -15,11 +16,16 @@ const _categories = <String>[
   'CV',
 ];
 
-/// Templates browser: search + category chips filter a grid of 12
-/// placeholder templates (colours from the shared [qalamixTemplates]
-/// source, so Home and Templates can never disagree). Pure UI — tapping
-/// a card opens the detail screen ([onOpenTemplate]); "Use this template"
-/// inside the detail calls [onUseTemplate] with the template id.
+/// Templates browser: search + category chips filter a grid of 15
+/// templates (colours from the shared [qalamixTemplates] source, so
+/// Home and Templates can never disagree). Pure UI — tapping a card
+/// opens the detail screen ([onOpenTemplate]); "Use this template"
+/// inside the detail calls [onUseTemplate] with the template id. The
+/// three Business starters (Cash Memo, Letterhead, Urdu Sanad) are
+/// REAL designs, not placeholders: using one loads its layers
+/// (see [_StudioScreenState._useTemplate] in studio_screen.dart).
+/// Quick Fill lives ONLY inside the Studio now (29 Nov 2026,
+/// Huzaifa): there is deliberately no Fill button on any card.
 class QalamixTemplatesScreen extends StatefulWidget {
   const QalamixTemplatesScreen({
     super.key,
@@ -33,8 +39,7 @@ class QalamixTemplatesScreen extends StatefulWidget {
   final ValueChanged<String>? onOpenTemplate;
 
   @override
-  State<QalamixTemplatesScreen> createState() =>
-      _QalamixTemplatesScreenState();
+  State<QalamixTemplatesScreen> createState() => _QalamixTemplatesScreenState();
 }
 
 class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
@@ -51,8 +56,8 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
   List<QalamixTemplate> get _filtered {
     final query = _query.trim().toLowerCase();
     return qalamixTemplates.where((template) {
-      final matchesCategory = _selectedCategory == 'All' ||
-          template.category == _selectedCategory;
+      final matchesCategory =
+          _selectedCategory == 'All' || template.category == _selectedCategory;
       final matchesQuery =
           query.isEmpty || template.name.toLowerCase().contains(query);
       return matchesCategory && matchesQuery;
@@ -82,8 +87,7 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
             hintText: 'Search templates',
             leading: const Icon(Icons.search_rounded),
             elevation: const WidgetStatePropertyAll(0),
-            backgroundColor:
-                WidgetStatePropertyAll(colorScheme.surface),
+            backgroundColor: WidgetStatePropertyAll(colorScheme.surface),
             side: WidgetStatePropertyAll(
               BorderSide(color: colorScheme.outline),
             ),
@@ -100,8 +104,7 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: _categories.length,
-              separatorBuilder: (context, index) =>
-                  const SizedBox(width: 8),
+              separatorBuilder: (context, index) => const SizedBox(width: 8),
               itemBuilder: (context, index) {
                 final category = _categories[index];
                 final selected = category == _selectedCategory;
@@ -117,8 +120,7 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
                   ),
                   labelStyle: TextStyle(
                     fontSize: 13,
-                    fontWeight:
-                        selected ? FontWeight.w700 : FontWeight.w500,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                     color: selected
                         ? colorScheme.onSurface
                         : colorScheme.onSurfaceVariant,
@@ -143,16 +145,23 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
               itemCount: filtered.length,
               itemBuilder: (context, index) {
                 final template = filtered[index];
-                return _TemplateCard(
-                  template: template,
-                  onTap: () {
-                    final open = widget.onOpenTemplate;
-                    if (open != null) {
-                      open(template.id);
-                    } else {
-                      widget.onUseTemplate(template.id);
-                    }
-                  },
+                // Phase E (§7.3): staggered grid entrance — 250 ms each,
+                // 40 ms apart, first 6 only; onceKey (template id) so
+                // scroll recycling never replays an item.
+                return QalamixStaggeredEntrance(
+                  index: index,
+                  onceKey: 'tpl-${template.id}',
+                  child: _TemplateCard(
+                    template: template,
+                    onTap: () {
+                      final open = widget.onOpenTemplate;
+                      if (open != null) {
+                        open(template.id);
+                      } else {
+                        widget.onUseTemplate(template.id);
+                      }
+                    },
+                  ),
                 );
               },
             ),
@@ -229,7 +238,10 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
 /// real Urdu sample word in the bundled Nastaliq face. The name appears
 /// only ONCE, below the block (14px w600); inside the block is artwork.
 class _TemplateCard extends StatelessWidget {
-  const _TemplateCard({required this.template, required this.onTap});
+  const _TemplateCard({
+    required this.template,
+    required this.onTap,
+  });
 
   final QalamixTemplate template;
   final VoidCallback onTap;
@@ -242,100 +254,109 @@ class _TemplateCard extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [template.base, mid, template.accent],
+      // Phase E (§7.3 press scale): SpringScale has no onTap here —
+      // the InkWell still owns the tap; the scale is press feedback.
+      child: SpringScale(
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                // Phase E (§7.3 Hero): the thumbnail flies to the
+                // detail screen's thumbnail (same tag there).
+                child: Hero(
+                  tag: 'template-${template.id}',
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Container(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [template.base, mid, template.accent],
+                          ),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
                       ),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                  ),
-                  Positioned(
-                    right: -28,
-                    top: -28,
-                    child: Container(
-                      width: 110,
-                      height: 110,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.22),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: -20,
-                    bottom: -32,
-                    child: Container(
-                      width: 84,
-                      height: 84,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.14),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
-                  if (urduWord != null)
-                    Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Text(
-                          urduWord,
-                          textAlign: TextAlign.center,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontFamily: 'NotoNastaliqUrdu',
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                            height: 2.0,
+                      Positioned(
+                        right: -28,
+                        top: -28,
+                        child: Container(
+                          width: 110,
+                          height: 110,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.22),
+                            shape: BoxShape.circle,
                           ),
                         ),
                       ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              template.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: colorScheme.onSurface,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                border: Border.all(color: colorScheme.outline),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                template.size,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: colorScheme.onSurfaceVariant,
+                      Positioned(
+                        left: -20,
+                        bottom: -32,
+                        child: Container(
+                          width: 84,
+                          height: 84,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.14),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                      if (urduWord != null)
+                        Center(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: Text(
+                              urduWord,
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'NotoNastaliqUrdu',
+                                fontSize: 20,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                                height: 2.0,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+              const SizedBox(height: 8),
+              Text(
+                template.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: colorScheme.onSurface,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  border: Border.all(color: colorScheme.outline),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  template.size,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

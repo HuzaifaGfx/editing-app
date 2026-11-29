@@ -24,8 +24,8 @@ import 'package:flutter/material.dart';
 
 const Color _amber = Color(0xFFF59E0B);
 
-/// The five creation entry points on the sheet.
-enum CreateChoice { photo, template, collage, blankColour, scan }
+/// The six creation entry points on the sheet.
+enum CreateChoice { photo, template, collage, blankColour, scan, paper }
 
 String _choiceTitle(CreateChoice choice) {
   switch (choice) {
@@ -39,6 +39,8 @@ String _choiceTitle(CreateChoice choice) {
       return 'Blank colour';
     case CreateChoice.scan:
       return 'Scan';
+    case CreateChoice.paper:
+      return 'Paper';
   }
 }
 
@@ -54,6 +56,8 @@ String _choiceSubtitle(CreateChoice choice) {
       return 'Start from a colour';
     case CreateChoice.scan:
       return 'Document → PDF (Docs Tools)';
+    case CreateChoice.paper:
+      return 'Make an exam paper';
   }
 }
 
@@ -69,6 +73,8 @@ IconData _choiceIcon(CreateChoice choice) {
       return Icons.format_paint;
     case CreateChoice.scan:
       return Icons.document_scanner;
+    case CreateChoice.paper:
+      return Icons.quiz_outlined;
   }
 }
 
@@ -97,7 +103,7 @@ Future<void> showCreateChooser(
     context: context,
     isScrollControlled: true,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (context) {
       return CreateChooserSheet(
@@ -155,12 +161,12 @@ class _CreateChooserSheetState extends State<CreateChooserSheet> {
   Widget _tile(CreateChoice choice, {bool wide = false}) {
     return InkWell(
       onTap: () => widget.onChoose(choice, _size),
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: Colors.black.withOpacity(0.04),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
         ),
         child: wide
             ? Row(
@@ -288,9 +294,7 @@ class _CreateChooserSheetState extends State<CreateChooserSheet> {
                       fontFamily: 'PlusJakartaSans',
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: _size == size
-                          ? const Color(0xFF92400E)
-                          : null,
+                      color: _size == size ? const Color(0xFF92400E) : null,
                     ),
                   ),
               ],

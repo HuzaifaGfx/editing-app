@@ -82,5 +82,10 @@ download_full_ttf "ReenieBeanie.ttf" "https://raw.githubusercontent.com/google/f
 echo "==> Running flutter clean, pub get & building Release APK..."
 "$FLUTTER_BIN" clean
 "$FLUTTER_BIN" pub get
-"$FLUTTER_BIN" build apk --release
+# --dart-define=use_arabic=true (Paper Maker, 29 Nov 2026): the `pdf`
+# package's Arabic shaper is OFF by default (useBidi=true). Without
+# this flag Urdu papers print with reversed dates, jumbled equations
+# (10 = 1 × 10) and swapped parentheses. The flag turns on
+# arabic.convert; it does not affect on-screen text (HarfBuzz).
+"$FLUTTER_BIN" build apk --release --dart-define=use_arabic=true
 echo "==> Done! APK generated at build/app/outputs/flutter-apk/app-release.apk"

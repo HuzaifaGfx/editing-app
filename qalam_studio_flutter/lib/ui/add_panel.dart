@@ -257,8 +257,8 @@ class _StickerShapePainter extends CustomPainter {
           paint,
         );
         final starPaint = Paint()..color = _amber;
-        _drawStar(canvas, center + Offset(r * 0.75, -r * 0.35), r * 0.35,
-            starPaint);
+        _drawStar(
+            canvas, center + Offset(r * 0.75, -r * 0.35), r * 0.35, starPaint);
       case StickerShape.star:
         _drawStar(canvas, center, r, paint);
       case StickerShape.heart:
@@ -421,9 +421,8 @@ class _AddPanelState extends State<AddPanel> {
 
   Widget _stickersTab() {
     const categories = ['Islamic', 'Wedding', 'Business', 'Birthday'];
-    final shown = _kStickers
-        .where((s) => s.category == _stickerCategory)
-        .toList();
+    final shown =
+        _kStickers.where((s) => s.category == _stickerCategory).toList();
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -435,8 +434,7 @@ class _AddPanelState extends State<AddPanel> {
               ChoiceChip(
                 label: Text(category),
                 selected: _stickerCategory == category,
-                onSelected: (_) =>
-                    setState(() => _stickerCategory = category),
+                onSelected: (_) => setState(() => _stickerCategory = category),
                 selectedColor: _amber.withOpacity(0.18),
                 labelStyle: TextStyle(
                   fontFamily: 'PlusJakartaSans',
@@ -464,11 +462,11 @@ class _AddPanelState extends State<AddPanel> {
             final sticker = shown[index];
             return InkWell(
               onTap: () => widget.onAddSticker(sticker),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(12),
               child: Container(
                 decoration: BoxDecoration(
                   color: Colors.black.withOpacity(0.04),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -513,11 +511,12 @@ class _AddPanelState extends State<AddPanel> {
             child: Container(
               height: 72,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: _amber),
               ),
               clipBehavior: Clip.antiAlias,
-              child: Image.memory(widget.cutoutBytes!, fit: BoxFit.contain),
+              child: Image.memory(widget.cutoutBytes!,
+                  fit: BoxFit.contain, cacheWidth: 216, cacheHeight: 216),
             ),
           ),
         ],
@@ -577,8 +576,7 @@ class _AddPanelState extends State<AddPanel> {
             onTap: () => widget.onAddCalligraphy(text, _calligraphyStyle),
             borderRadius: BorderRadius.circular(12),
             child: Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: const BoxDecoration(
                 border: Border(bottom: BorderSide(color: Colors.black12)),
               ),
@@ -676,8 +674,7 @@ class _AddPanelState extends State<AddPanel> {
             onTap: () => widget.onAddQuote(quote.urdu),
             borderRadius: BorderRadius.circular(12),
             child: Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: const BoxDecoration(
                 border: Border(bottom: BorderSide(color: Colors.black12)),
               ),
@@ -739,7 +736,7 @@ class _AddPanelState extends State<AddPanel> {
         const SizedBox(height: 12),
         InkWell(
           onTap: widget.onMakeCutout,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           child: Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
@@ -748,7 +745,7 @@ class _AddPanelState extends State<AddPanel> {
                 width: 2,
                 style: BorderStyle.solid,
               ),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(12),
             ),
             child: const Row(
               children: [

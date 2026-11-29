@@ -268,8 +268,7 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
   }
 
   Widget _resultView(Uint8List resultBytes) {
-    final showingBytes =
-        _showOriginal ? widget.sourceBytes : resultBytes;
+    final showingBytes = _showOriginal ? widget.sourceBytes : resultBytes;
     final finishBuilder = widget.backgroundFinishBuilder;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -305,15 +304,15 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
                       light: _isDark
                           ? const Color(0xFF262B36)
                           : const Color(0xFFE7E2D8),
-                      dark: _isDark
-                          ? const Color(0xFF1E222B)
-                          : Colors.white,
+                      dark: _isDark ? const Color(0xFF1E222B) : Colors.white,
                     ),
                   ),
                   Center(
                     child: Image.memory(
                       showingBytes,
                       fit: BoxFit.contain,
+                      cacheWidth: 1080,
+                      cacheHeight: 1440,
                     ),
                   ),
                   Positioned(

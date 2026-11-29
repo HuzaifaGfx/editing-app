@@ -183,7 +183,7 @@ class _BackgroundFinishStripState extends State<BackgroundFinishStrip> {
           aspectRatio: 16 / 10,
           child: Container(
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(20),
               border: Border.all(color: Colors.black12),
             ),
             clipBehavior: Clip.antiAlias,
@@ -242,6 +242,8 @@ class _BackgroundFinishStripState extends State<BackgroundFinishStrip> {
                             : Image.memory(
                                 widget.cutoutBytes!,
                                 fit: BoxFit.cover,
+                                cacheWidth: 600,
+                                cacheHeight: 600,
                               ),
                       ),
                       const SizedBox(height: 6),
@@ -301,7 +303,7 @@ class _BackgroundFinishStripState extends State<BackgroundFinishStrip> {
                       width: 52,
                       height: 40,
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(12),
                         border: Border.all(
                           color: _finish.background == choice
                               ? _amber
@@ -354,9 +356,8 @@ class _BackgroundFinishStripState extends State<BackgroundFinishStrip> {
                   fontFamily: 'PlusJakartaSans',
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: _finish.shadow == preset
-                      ? const Color(0xFF92400E)
-                      : null,
+                  color:
+                      _finish.shadow == preset ? const Color(0xFF92400E) : null,
                 ),
               ),
           ],

@@ -250,6 +250,8 @@ class FontPickerSheet extends StatefulWidget {
     this.initialFamily,
     required this.onFontSelected,
     this.onInstallTap,
+    this.applyToAllLabel,
+    this.onApplyToAll,
   });
 
   final String? initialFamily;
@@ -260,18 +262,29 @@ class FontPickerSheet extends StatefulWidget {
   /// shown; tapping it closes the picker and opens the Fonts Library.
   final VoidCallback? onInstallTap;
 
+  /// Quick Fill "Apply Same Font to All" (research plan §4, D3): when
+  /// [onApplyToAll] is provided, tapping a font row only SELECTS it —
+  /// it does not apply or close. A pinned amber button at the bottom
+  /// (label [applyToAllLabel]) applies the selected font to every text
+  /// layer through [onApplyToAll] and closes. The old mini font sheet
+  /// in the Quick Fill view is gone — this is the one font picker.
+  final String? applyToAllLabel;
+  final ValueChanged<String>? onApplyToAll;
+
   static Future<void> show(
     BuildContext context, {
     String? initialFamily,
     required ValueChanged<String> onFontSelected,
     VoidCallback? onInstallTap,
+    String? applyToAllLabel,
+    ValueChanged<String>? onApplyToAll,
   }) {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (context) => DraggableScrollableSheet(
         initialChildSize: 0.72,
@@ -282,6 +295,8 @@ class FontPickerSheet extends StatefulWidget {
           initialFamily: initialFamily,
           onFontSelected: onFontSelected,
           onInstallTap: onInstallTap,
+          applyToAllLabel: applyToAllLabel,
+          onApplyToAll: onApplyToAll,
         ),
       ),
     );
@@ -354,6 +369,9 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
       _recent = nextRecent;
     });
     await QalamixFlagStore.writeList(_recentFile, nextRecent);
+    // Apply-to-all mode (Quick Fill): a row tap only selects — the
+    // pinned button below applies the pick to every text layer.
+    if (widget.onApplyToAll != null) return;
     widget.onFontSelected(entry.family);
     if (mounted) Navigator.of(context).pop();
   }
@@ -361,8 +379,7 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
   List<FontPickerEntry> get _filtered {
     final query = _query.trim().toLowerCase();
     return FontPickerEntry.all.where((entry) {
-      final matchesCategory =
-          _category == 'All' || entry.category == _category;
+      final matchesCategory = _category == 'All' || entry.category == _category;
       final matchesQuery = query.isEmpty ||
           entry.name.toLowerCase().contains(query) ||
           entry.family.toLowerCase().contains(query);
@@ -386,8 +403,7 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
     final filtered = _filtered;
     final favourites = _entriesFor(_favourites.toList());
     final recent = _entriesFor(_recent);
-    final showSections =
-        _loaded && _query.isEmpty && _category == 'All';
+    final showSections = _loaded && _query.isEmpty && _category == 'All';
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
@@ -400,7 +416,7 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
                 height: 4,
                 decoration: BoxDecoration(
                   color: colorScheme.onSurfaceVariant.withOpacity(0.4),
-                  borderRadius: BorderRadius.circular(2),
+                  borderRadius: BorderRadius.circular(999),
                 ),
               ),
             ),
@@ -434,8 +450,7 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
                   return ChoiceChip(
                     label: Text(category),
                     selected: selected,
-                    onSelected: (_) =>
-                        setState(() => _category = category),
+                    onSelected: (_) => setState(() => _category = category),
                     selectedColor: _amber.withOpacity(0.2),
                     backgroundColor: colorScheme.surface,
                     side: BorderSide(
@@ -443,8 +458,7 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
                     ),
                     labelStyle: TextStyle(
                       fontSize: 12,
-                      fontWeight:
-                          selected ? FontWeight.w700 : FontWeight.w600,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
                       color: colorScheme.onSurface,
                     ),
                   );
@@ -463,8 +477,7 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
                         isSelected: entry.family == _selectedFamily,
                         isFavourite: true,
                         onTap: () => _pick(entry),
-                        onToggleFavourite: () =>
-                            _toggleFavourite(entry.family),
+                        onToggleFavourite: () => _toggleFavourite(entry.family),
                       ),
                   ],
                   if (showSections && recent.isNotEmpty) ...[
@@ -475,8 +488,7 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
                         isSelected: entry.family == _selectedFamily,
                         isFavourite: _favourites.contains(entry.family),
                         onTap: () => _pick(entry),
-                        onToggleFavourite: () =>
-                            _toggleFavourite(entry.family),
+                        onToggleFavourite: () => _toggleFavourite(entry.family),
                       ),
                   ],
                   if (showSections) _sectionLabel('All fonts'),
@@ -500,8 +512,7 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
                         isSelected: entry.family == _selectedFamily,
                         isFavourite: _favourites.contains(entry.family),
                         onTap: () => _pick(entry),
-                        onToggleFavourite: () =>
-                            _toggleFavourite(entry.family),
+                        onToggleFavourite: () => _toggleFavourite(entry.family),
                       ),
                   const SizedBox(height: 6),
                   Text(
@@ -528,8 +539,8 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
                         'English fonts',
                         style: TextStyle(fontSize: 11),
                       ),
-                      trailing: const Icon(Icons.chevron_right_rounded,
-                          size: 18),
+                      trailing:
+                          const Icon(Icons.chevron_right_rounded, size: 18),
                       onTap: () {
                         Navigator.of(context).pop();
                         widget.onInstallTap!();
@@ -539,6 +550,49 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
                 ],
               ),
             ),
+            // Quick Fill apply-to-all mode: the pick above only
+            // selects — this pinned button applies it to every text
+            // layer and closes.
+            if (widget.onApplyToAll != null) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _amber,
+                    foregroundColor: const Color(0xFF1C1917),
+                    disabledBackgroundColor: _amber.withOpacity(0.35),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: _selectedFamily == null
+                      ? null
+                      : () {
+                          final family = _selectedFamily!;
+                          widget.onApplyToAll!(family);
+                          Navigator.of(context).pop();
+                        },
+                  child: Text(
+                    widget.applyToAllLabel ?? 'Apply to all text layers',
+                    style: const TextStyle(
+                        fontSize: 14, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Pick a font above — it applies to every text layer '
+                'on this page.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -587,9 +641,7 @@ class _FontRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            border: isSelected
-                ? Border.all(color: _amber, width: 1.5)
-                : null,
+            border: isSelected ? Border.all(color: _amber, width: 1.5) : null,
             color: isSelected ? _amber.withOpacity(0.08) : null,
           ),
           child: Row(

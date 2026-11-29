@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/painting.dart';
 
@@ -18,6 +19,46 @@ double _asDouble(dynamic raw, double fallback) {
   if (raw is num) return raw.toDouble();
   if (raw is String) return double.tryParse(raw.trim()) ?? fallback;
   return fallback;
+}
+
+double? _asDoubleOrNull(dynamic raw) {
+  if (raw is num) return raw.toDouble();
+  if (raw is String) return double.tryParse(raw.trim());
+  return null;
+}
+
+/// Item 8 (29 Nov 2026, Huzaifa; clarified the same day): the canvas
+/// size of an imported file must come from the file itself — specifically
+/// from the FIRST layer's size. The first layer is the design's base
+/// (usually the background photo/shape spanning the canvas), so its
+/// width/height ARE the canvas size. Only when the first layer has no
+/// usable size do we fall back to the bounding box of all layers
+/// (rotation included): the right/bottom edges of every layer's
+/// axis-aligned bounding box, measured from the page origin. A layer
+/// rotated around its centre has half-extents hw*|cos| + hh*|sin|
+/// (width) and hw*|sin| + hh*|cos| (height). An empty page infers
+/// (0, 0) — the caller then falls back to the new-project default.
+(double, double) _inferPageSizeFromLayers(List<DesignLayer> layers) {
+  if (layers.isNotEmpty) {
+    final first = layers.first;
+    if (first.width > 0 && first.height > 0) {
+      return (first.width, first.height);
+    }
+  }
+  var maxX = 0.0;
+  var maxY = 0.0;
+  for (final l in layers) {
+    final cx = l.x + l.width / 2;
+    final cy = l.y + l.height / 2;
+    final hw = l.width / 2;
+    final hh = l.height / 2;
+    final angle = l.rotation * math.pi / 180;
+    final cosA = math.cos(angle).abs();
+    final sinA = math.sin(angle).abs();
+    maxX = math.max(maxX, cx + hw * cosA + hh * sinA);
+    maxY = math.max(maxY, cy + hw * sinA + hh * cosA);
+  }
+  return (maxX, maxY);
 }
 
 int _asInt(dynamic raw, int fallback) {
@@ -634,11 +675,30 @@ Future<DesignProject> parseImportedProjectBundle(
       layers.add(layer);
     }
 
+    // Item 8 (29 Nov 2026, Huzaifa): an imported file's canvas size
+    // must come from the file itself. A page with no stored
+    // width/height (legacy or externally created file) used to fall
+    // back to the 900x1200 new-project default — the canvas was made
+    // up, not from the file. Now the size is inferred from the page's
+    // own layers; the 900x1200 default is only the last resort for an
+    // empty page with nothing to infer from. A stored size always wins.
+    final storedW = _asDoubleOrNull(pgRaw['width']);
+    final storedH = _asDoubleOrNull(pgRaw['height']);
+    double? pageW = (storedW != null && storedW > 0) ? storedW : null;
+    double? pageH = (storedH != null && storedH > 0) ? storedH : null;
+    if (pageW == null || pageH == null) {
+      final inferred = _inferPageSizeFromLayers(layers);
+      pageW ??= inferred.$1;
+      pageH ??= inferred.$2;
+    }
+
     pages.add(DocumentPage(
       id: (pgRaw['id'] ?? 'pg_$pi').toString(),
       title: (pgRaw['title'] ?? 'Page ${pi + 1}').toString(),
-      width: _asDouble(pgRaw['width'], 900),
-      height: _asDouble(pgRaw['height'], 1200),
+      // After the inference above, both are non-null; a 0 means the
+      // page had nothing to infer from, so the default applies.
+      width: pageW > 0 ? pageW : 900,
+      height: pageH > 0 ? pageH : 1200,
       backgroundColor:
           parseColorAny(pgRaw['backgroundColor'], const Color(0xFFFAF9F6)),
       layers: layers,

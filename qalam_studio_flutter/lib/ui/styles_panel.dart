@@ -138,7 +138,7 @@ class StylesPanel extends StatelessWidget {
         Row(
           children: [
             const Text(
-              'Styles',
+              'Text Styles',
               style: TextStyle(
                 fontFamily: 'PlusJakartaSans',
                 fontSize: 14,
@@ -177,12 +177,12 @@ class StylesPanel extends StatelessWidget {
             final selected = preset.name == selectedName;
             return InkWell(
               onTap: () => onStyleSelected(preset),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(12),
               child: Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: Colors.black.withOpacity(0.03),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(
                     color: selected ? _amber : Colors.black12,
                     width: selected ? 2 : 1,
@@ -196,12 +196,10 @@ class StylesPanel extends StatelessWidget {
                       preset.name,
                       style: TextStyle(
                         fontFamily: preset.headingFontFamily,
-                        fontSize: preset.headingFontFamily ==
-                                'NotoNastaliqUrdu'
+                        fontSize: preset.headingFontFamily == 'NotoNastaliqUrdu'
                             ? 15
                             : 16,
-                        height: preset.headingFontFamily ==
-                                'NotoNastaliqUrdu'
+                        height: preset.headingFontFamily == 'NotoNastaliqUrdu'
                             ? 2.0
                             : 1.2,
                         fontWeight: FontWeight.w700,

@@ -186,9 +186,8 @@ class _CollageScreenState extends State<CollageScreen> {
 
   List<CollageCell> _filledCells() {
     final cells = <CollageCell>[];
-    final rects = _layout == CollageLayout.freestyle
-        ? _freestyle
-        : _gridRects(_layout);
+    final rects =
+        _layout == CollageLayout.freestyle ? _freestyle : _gridRects(_layout);
     for (var i = 0; i < _photos.length; i++) {
       final path = _photos[i];
       if (path != null) {
@@ -221,7 +220,8 @@ class _CollageScreenState extends State<CollageScreen> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        Image.file(File(path), fit: BoxFit.cover),
+        Image.file(File(path),
+            fit: BoxFit.cover, cacheWidth: 1080, cacheHeight: 1080),
         Positioned(
           top: 4,
           right: 4,
@@ -380,14 +380,11 @@ class _CollageScreenState extends State<CollageScreen> {
         ),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
-          onPressed: widget.onClose ??
-              () => Navigator.of(context).maybePop(),
+          onPressed: widget.onClose ?? () => Navigator.of(context).maybePop(),
         ),
         actions: [
           TextButton(
-            onPressed: filled == 0
-                ? null
-                : () => widget.onDone(_filledCells()),
+            onPressed: filled == 0 ? null : () => widget.onDone(_filledCells()),
             child: const Text(
               'Done',
               style: TextStyle(

@@ -198,9 +198,7 @@ class _BatchEditSheetState extends State<BatchEditSheet> {
                     fontFamily: 'PlusJakartaSans',
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: current == option
-                        ? const Color(0xFF92400E)
-                        : null,
+                    color: current == option ? const Color(0xFF92400E) : null,
                   ),
                 ),
             ],
@@ -326,9 +324,8 @@ class _BatchEditSheetState extends State<BatchEditSheet> {
                               width: 48,
                               height: 48,
                               decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(10),
-                                color: photo.placeholderColor
-                                    .withOpacity(0.25),
+                                borderRadius: BorderRadius.circular(12),
+                                color: photo.placeholderColor.withOpacity(0.25),
                                 border: selected
                                     ? Border.all(color: _amber, width: 2)
                                     : null,
@@ -342,6 +339,8 @@ class _BatchEditSheetState extends State<BatchEditSheet> {
                                   : Image.memory(
                                       photo.thumbnailBytes!,
                                       fit: BoxFit.cover,
+                                      cacheWidth: 360,
+                                      cacheHeight: 360,
                                     ),
                             ),
                             if (selected)
@@ -438,12 +437,12 @@ class ExportQueueRow extends StatelessWidget {
     final finished = done >= total && total > 0;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: _amber.withOpacity(0.08),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 
-/// Single shared source of truth for the 12 placeholder templates.
+/// Single shared source of truth for the 15 templates.
 ///
 /// Both the Templates tab and the Home "Ready Templates" entry use these
 /// colours, so a template never shows one colour on Home and another on
 /// the Templates screen. The artwork is still placeholder (real designs
 /// land 3 Dec); [urduWord] is a real Urdu sample word shown inside the
 /// card art for Urdu templates, rendered in the bundled Nastaliq face.
+/// The three Business starters (Cash Memo, Letterhead, Urdu Sanad) are
+/// the exception: they are REAL designs with layers, built by
+/// `_loadBusinessTemplate` in studio_screen.dart — using one opens the
+/// finished design, not a blank project.
 class QalamixTemplate {
   const QalamixTemplate({
     required this.id,
@@ -29,8 +33,38 @@ class QalamixTemplate {
   final String? urduWord;
 }
 
-/// The 12 placeholder templates, in the Templates tab's category order.
+/// The 15 templates, in the Templates tab's category order.
 const qalamixTemplates = <QalamixTemplate>[
+  // Business starters — REAL designs (layers built by
+  // _loadBusinessTemplate), moved here from the Docs view on 29 Nov
+  // 2026 (Huzaifa: the Docs view is scanner-only now).
+  QalamixTemplate(
+    id: 'cash-memo',
+    name: 'Cash Memo / Bill',
+    size: 'A4 · Print',
+    category: 'Business',
+    base: Color(0xFF0F172A),
+    accent: Color(0xFFF59E0B),
+    urduWord: 'رسید',
+  ),
+  QalamixTemplate(
+    id: 'letterhead',
+    name: 'Official Letterhead',
+    size: 'A4 · Print',
+    category: 'Business',
+    base: Color(0xFFB45309),
+    accent: Color(0xFFF59E0B),
+    urduWord: 'مراسلہ',
+  ),
+  QalamixTemplate(
+    id: 'urdu-sanad',
+    name: 'Urdu Sanad',
+    size: 'A4 · Print',
+    category: 'Business',
+    base: Color(0xFF7C2D12),
+    accent: Color(0xFFEA580C),
+    urduWord: 'سندِ اعزاز',
+  ),
   QalamixTemplate(
     id: 'eid-post',
     name: 'Eid Post',
