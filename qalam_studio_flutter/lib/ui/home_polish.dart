@@ -168,7 +168,7 @@ class TemplateTeaserCard extends StatelessWidget {
               child: const Text(
                 '✦ TEMPLATE TEASER',
                 style: TextStyle(
-                  fontSize: 10,
+                  fontSize: 12,
                   fontWeight: FontWeight.w800,
                   color: Color(0xFF92400E),
                   letterSpacing: 0.6,
@@ -374,7 +374,7 @@ class RecentProjectCardV3 extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 12,
                               fontWeight: FontWeight.w600,
                               color: colorScheme.onSurfaceVariant,
                             ),
@@ -390,7 +390,7 @@ class RecentProjectCardV3 extends StatelessWidget {
                           child: const Text(
                             'Continue →',
                             style: TextStyle(
-                              fontSize: 10.5,
+                              fontSize: 12,
                               fontWeight: FontWeight.w800,
                               color: _amberDark,
                             ),
@@ -519,7 +519,7 @@ class ProjectsEmptyState extends StatelessWidget {
             'Every design you make will be saved here — never lost inside your phone.',
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: 14,
               fontWeight: FontWeight.w600,
               color: colorScheme.onSurfaceVariant,
             ),
@@ -594,7 +594,7 @@ class SearchNoResultsState extends StatelessWidget {
             'Check the spelling, or try the popular categories below.',
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: 14,
               fontWeight: FontWeight.w600,
               color: colorScheme.onSurfaceVariant,
             ),
@@ -658,7 +658,7 @@ class AutosaveLine extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
-        fontSize: 11.5,
+        fontSize: 12,
         fontWeight: FontWeight.w700,
         color: Theme.of(context).colorScheme.onSurfaceVariant,
       ),

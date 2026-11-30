@@ -281,7 +281,7 @@ class _WelcomePage extends StatelessWidget {
             'everything in one app, in Urdu and English.',
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: 14,
               fontWeight: FontWeight.w600,
               color: colors.onSurfaceVariant,
               height: 1.4,
@@ -319,7 +319,7 @@ class _WelcomePage extends StatelessWidget {
               child: const Text(
                 'Continue →',
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 14,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -330,7 +330,7 @@ class _WelcomePage extends StatelessWidget {
             'No account needed • No watermark',
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 10.5,
+              fontSize: 12,
               fontWeight: FontWeight.w600,
               color: colors.onSurfaceVariant,
             ),
@@ -367,7 +367,7 @@ class _BenefitRow extends StatelessWidget {
           child: Text(
             text,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: 14,
               fontWeight: FontWeight.w600,
               color: colors.onSurface,
             ),
@@ -396,7 +396,7 @@ class _PickPage extends StatelessWidget {
           const Text(
             'STEP 2 OF 2',
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: FontWeight.w800,
               color: Color(0xFFB45309),
             ),
@@ -484,7 +484,7 @@ class _PickPage extends StatelessWidget {
                   Text(
                     'Choose your own size — Post, Story, A4…',
                     style: TextStyle(
-                      fontSize: 10.5,
+                      fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: colors.onSurfaceVariant,
                     ),
@@ -499,7 +499,7 @@ class _PickPage extends StatelessWidget {
             'ready on day one.',
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 10.5,
+              fontSize: 12,
               fontWeight: FontWeight.w600,
               color: colors.onSurfaceVariant,
             ),
@@ -554,7 +554,7 @@ class _PickCard extends StatelessWidget {
             Text(
               subtitle,
               style: TextStyle(
-                fontSize: 10.5,
+                fontSize: 12,
                 fontWeight: FontWeight.w600,
                 color: colors.onSurfaceVariant,
               ),
@@ -732,7 +732,7 @@ class _CoachMarksOverlayState extends State<CoachMarksOverlay> {
                   Text(
                     'STEP ${_step + 1} OF ${CoachMarks.steps.length}',
                     style: const TextStyle(
-                      fontSize: 11,
+                      fontSize: 12,
                       fontWeight: FontWeight.w800,
                       color: Color(0xFFB45309),
                     ),
@@ -784,7 +784,7 @@ class _CoachMarksOverlayState extends State<CoachMarksOverlay> {
                       child: Text(
                         isLast ? 'Got it ✓' : 'Next →',
                         style: const TextStyle(
-                          fontSize: 13.5,
+                          fontSize: 14,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
