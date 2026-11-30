@@ -561,7 +561,7 @@ class QalamixHomeScreen extends StatelessWidget {
           InkWell(
             onTap: onSeeAll,
             borderRadius: BorderRadius.circular(8),
-            child: const Padding(
+            child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
               child: Text(
                 'See all →',
