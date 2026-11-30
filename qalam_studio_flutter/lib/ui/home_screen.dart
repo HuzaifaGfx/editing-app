@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../models/design_project.dart';
+import 'design_system.dart';
 import 'home_polish.dart';
 import 'motion.dart';
 
@@ -145,16 +146,16 @@ class QalamixHomeScreen extends StatelessWidget {
           Text(
             'Welcome,',
             style: TextStyle(
-              fontSize: 12,
+              fontSize: 14,
               fontWeight: FontWeight.w600,
-              color: colorScheme.onSurface.withOpacity(0.65),
+              color: colorScheme.onSurfaceVariant,
             ),
           ),
           const SizedBox(height: 2),
           Text(
             'What will you design today?',
             style: TextStyle(
-              fontSize: 21,
+              fontSize: 22,
               fontWeight: FontWeight.w800,
               letterSpacing: -0.42,
               height: 1.15,
@@ -322,8 +323,8 @@ class QalamixHomeScreen extends StatelessWidget {
     return Row(
       children: [
         Container(
-          width: 34,
-          height: 34,
+          width: 44,
+          height: 44,
           decoration: BoxDecoration(
             color: _amber,
             borderRadius: BorderRadius.circular(12),
@@ -332,13 +333,13 @@ class QalamixHomeScreen extends StatelessWidget {
           child: const Text(
             'Q',
             style: TextStyle(
-              fontSize: 19,
+              fontSize: 20,
               fontWeight: FontWeight.w800,
-              color: Colors.white,
+              color: QalamDesign.ink,
             ),
           ),
         ),
-        const SizedBox(width: 9),
+        const SizedBox(width: 12),
         Text(
           'Qalamix',
           style: TextStyle(
@@ -382,7 +383,7 @@ class QalamixHomeScreen extends StatelessWidget {
         onTap: onOpenTemplates,
         borderRadius: BorderRadius.circular(12),
         child: Container(
-          height: 42,
+          height: 48,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
             color: isDark ? const Color(0xFF1C1917) : Colors.white,
@@ -395,19 +396,16 @@ class QalamixHomeScreen extends StatelessWidget {
             children: [
               Icon(
                 Icons.search_rounded,
-                size: 16,
-                color:
-                    isDark ? const Color(0xFFA8A29E) : const Color(0xFF78716C),
+                size: 20,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
               const SizedBox(width: 8),
               Text(
                 'Search templates or tools…',
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: 14,
                   fontWeight: FontWeight.w500,
-                  color: isDark
-                      ? const Color(0xFFA8A29E)
-                      : const Color(0xFF78716C),
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -553,7 +551,7 @@ class QalamixHomeScreen extends StatelessWidget {
           child: Text(
             title,
             style: TextStyle(
-              fontSize: 13.5,
+              fontSize: 16,
               fontWeight: FontWeight.w800,
               color: colorScheme.onSurface,
             ),
@@ -564,13 +562,13 @@ class QalamixHomeScreen extends StatelessWidget {
             onTap: onSeeAll,
             borderRadius: BorderRadius.circular(8),
             child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
               child: Text(
                 'See all →',
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: _amberDark,
+                  color: QalamDesign.accentText(context),
                 ),
               ),
             ),
@@ -602,7 +600,7 @@ class _HeroTile extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [Color(0xFFF59E0B), Color(0xFFF97316)],
+              colors: [Color(0xFFD97706), Color(0xFFEA580C)],
             ),
           ),
           child: Column(
@@ -618,7 +616,7 @@ class _HeroTile extends StatelessWidget {
                 child: const Text(
                   'AI • POPULAR',
                   style: TextStyle(
-                    fontSize: 10,
+                    fontSize: 12,
                     fontWeight: FontWeight.w800,
                     color: Color(0xFF92400E),
                   ),
@@ -642,7 +640,7 @@ class _HeroTile extends StatelessWidget {
               const Text(
                 'AI Background Remover',
                 style: TextStyle(
-                  fontSize: 14.5,
+                  fontSize: 16,
                   fontWeight: FontWeight.w700,
                   color: Colors.white,
                 ),
@@ -651,7 +649,7 @@ class _HeroTile extends StatelessWidget {
               Text(
                 'One tap — background removed',
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: FontWeight.w500,
                   color: Colors.white.withOpacity(0.85),
                 ),
@@ -728,7 +726,7 @@ class _JobCard extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 10.5,
+                  fontSize: 12,
                   fontWeight: FontWeight.w600,
                   color: colorScheme.onSurface.withOpacity(0.75),
                 ),
@@ -808,7 +806,7 @@ class _BentoTile extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 14.5,
+                  fontSize: 16,
                   fontWeight: FontWeight.w700,
                   color: colorScheme.onSurface,
                 ),
@@ -820,7 +818,7 @@ class _BentoTile extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w500,
                     color: colorScheme.onSurface.withOpacity(0.85),
                   ),
@@ -872,7 +870,7 @@ class _ReadyTemplatesTile extends StatelessWidget {
                         Text(
                           'Ready Templates',
                           style: TextStyle(
-                            fontSize: 14.5,
+                            fontSize: 16,
                             fontWeight: FontWeight.w700,
                             color: colorScheme.onSurface,
                           ),
@@ -881,7 +879,7 @@ class _ReadyTemplatesTile extends StatelessWidget {
                         Text(
                           'Eid card • YouTube thumbnail • Poster • Sale post',
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 12,
                             fontWeight: FontWeight.w500,
                             color: colorScheme.onSurface.withOpacity(0.85),
                           ),

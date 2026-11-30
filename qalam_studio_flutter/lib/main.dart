@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'ui/design_system.dart';
 import 'ui/studio_screen.dart';
 
 final ValueNotifier<ThemeMode> appThemeMode =
@@ -65,7 +66,7 @@ Future<void> main() async {
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: isDarkStart ? Brightness.light : Brightness.dark,
     systemNavigationBarColor:
-        isDarkStart ? const Color(0xFF1C1917) : Colors.white,
+        isDarkStart ? const Color(0xFF1C1917) : QalamDesign.lightBackground,
     systemNavigationBarIconBrightness:
         isDarkStart ? Brightness.light : Brightness.dark,
   ));
@@ -84,23 +85,61 @@ class QalamixApp extends StatelessWidget {
     final lightTheme = ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      scaffoldBackgroundColor: const Color(0xFFFFFBEB),
+      scaffoldBackgroundColor: QalamDesign.lightBackground,
       fontFamily: 'PlusJakartaSans',
+      textTheme: const TextTheme(
+        displayLarge: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.56, height: 1.15, color: Color(0xFFFAFAF9)),
+        headlineMedium: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -0.44, height: 1.2, color: Color(0xFFFAFAF9)),
+        titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.3, color: Color(0xFFFAFAF9)),
+        titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, height: 1.4, color: Color(0xFFFAFAF9)),
+        bodyLarge: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, height: 1.6, color: Color(0xFFFAFAF9)),
+        bodyMedium: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, height: 1.5, color: Color(0xFFD6D3D1)),
+        labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, height: 1.4, color: Color(0xFFFAFAF9)),
+        labelSmall: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, height: 1.4, color: Color(0xFFD6D3D1)),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(48), padding: const EdgeInsets.symmetric(horizontal: 20), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48), padding: const EdgeInsets.symmetric(horizontal: 20), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
+      textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
+      chipTheme: const ChipThemeData(labelStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w600), padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8), shape: StadiumBorder()),
+      dialogTheme: DialogTheme(shape: RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(20))), titleTextStyle: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Color(0xFFFAFAF9)), contentTextStyle: TextStyle(fontSize: 16, color: Color(0xFFD6D3D1))),
+      bottomSheetTheme: const BottomSheetThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))), backgroundColor: Color(0xFF1C1917)),
+      dividerTheme: const DividerThemeData(color: Color(0xFF292524), thickness: 1, space: 1),
+      textTheme: const TextTheme(
+        displayLarge: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.56, height: 1.15, color: Color(0xFF1C1917)),
+        headlineMedium: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -0.44, height: 1.2, color: Color(0xFF1C1917)),
+        titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.3, color: Color(0xFF1C1917)),
+        titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, height: 1.4, color: Color(0xFF1C1917)),
+        bodyLarge: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, height: 1.6, color: Color(0xFF1C1917)),
+        bodyMedium: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, height: 1.5, color: Color(0xFF57534E)),
+        labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, height: 1.4, color: Color(0xFF1C1917)),
+        labelSmall: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, height: 1.4, color: Color(0xFF57534E)),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(48), padding: const EdgeInsets.symmetric(horizontal: 20), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48), padding: const EdgeInsets.symmetric(horizontal: 20), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
+      textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
+      chipTheme: const ChipThemeData(labelStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w600), padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8), shape: StadiumBorder()),
+      dialogTheme: DialogTheme(shape: RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(20))), titleTextStyle: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Color(0xFF1C1917)), contentTextStyle: TextStyle(fontSize: 16, color: Color(0xFF57534E))),
+      bottomSheetTheme: const BottomSheetThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))), backgroundColor: Colors.white),
+      dividerTheme: const DividerThemeData(color: Color(0xFFF5F5F4), thickness: 1, space: 1),
       colorScheme: const ColorScheme.light(
         primary: amberNib,
         onPrimary: inkOnAmber,
-        secondary: Color(0xFFB45309),
+        secondary: QalamDesign.accentTextLight,
         onSecondary: Colors.white,
         surface: Colors.white,
         onSurface: Color(0xFF1C1917),
-        onSurfaceVariant: Color(0xFF57534E),
-        outline: Color(0xFFD6D0C4),
-        outlineVariant: Color(0xFFE7E2D8),
+        onSurfaceVariant: QalamDesign.lightMuted,
+        outline: QalamDesign.lightOutline,
+        outlineVariant: QalamDesign.lightOutlineVariant,
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: amberNib,
           foregroundColor: inkOnAmber,
+          minimumSize: const Size.fromHeight(48),
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       ),
       cardTheme: CardTheme(
@@ -108,7 +147,7 @@ class QalamixApp extends StatelessWidget {
         color: Colors.white,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(16),
           side: const BorderSide(color: Color(0xFFE7E2D8)),
         ),
       ),
@@ -116,20 +155,21 @@ class QalamixApp extends StatelessWidget {
         elevation: 0,
         scrolledUnderElevation: 0,
         backgroundColor: Colors.white,
+        titleTextStyle: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Color(0xFF1C1917)),
         foregroundColor: Color(0xFF1C1917),
         surfaceTintColor: Colors.transparent,
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: 88,
+        height: 76,
         elevation: 0,
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
-        indicatorColor: Colors.transparent,
+        indicatorColor: const Color(0xFFF59E0B).withOpacity(0.14),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final sel = states.contains(WidgetState.selected);
           return TextStyle(
-            fontSize: 10,
+            fontSize: 12,
             fontWeight: FontWeight.w700,
             color: sel ? const Color(0xFFD97706) : const Color(0xFF78716C),
           );
@@ -137,7 +177,7 @@ class QalamixApp extends StatelessWidget {
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final sel = states.contains(WidgetState.selected);
           return IconThemeData(
-            size: 19,
+            size: 22,
             color: sel ? const Color(0xFFD97706) : const Color(0xFF78716C),
           );
         }),
@@ -145,6 +185,7 @@ class QalamixApp extends StatelessWidget {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: const Color(0xFFFAF8F4),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: const BorderSide(color: Color(0xFFE7E2D8)),
@@ -155,13 +196,13 @@ class QalamixApp extends StatelessWidget {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: amberNib, width: 1.5),
+          borderSide: const BorderSide(color: amberNib, width: 2),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: const Color(0xFF1C1917),
-        contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13),
+        contentTextStyle: const TextStyle(color: Colors.white, fontSize: 14),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
@@ -178,7 +219,7 @@ class QalamixApp extends StatelessWidget {
         onSecondary: inkOnAmber,
         surface: Color(0xFF1C1917),
         onSurface: Color(0xFFFAFAF9),
-        onSurfaceVariant: Color(0xFFD6D3D1),
+        onSurfaceVariant: QalamDesign.darkMuted,
         outline: Color(0xFF44403C),
         outlineVariant: Color(0xFF292524),
       ),
@@ -186,6 +227,10 @@ class QalamixApp extends StatelessWidget {
         style: FilledButton.styleFrom(
           backgroundColor: amberNib,
           foregroundColor: inkOnAmber,
+          minimumSize: const Size.fromHeight(48),
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       ),
       cardTheme: CardTheme(
@@ -193,7 +238,7 @@ class QalamixApp extends StatelessWidget {
         color: const Color(0xFF1C1917),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(16),
           side: const BorderSide(color: Color(0xFF292524)),
         ),
       ),
@@ -201,20 +246,21 @@ class QalamixApp extends StatelessWidget {
         elevation: 0,
         scrolledUnderElevation: 0,
         backgroundColor: Color(0xFF1C1917),
+        titleTextStyle: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Color(0xFFFAFAF9)),
         foregroundColor: Color(0xFFFAFAF9),
         surfaceTintColor: Colors.transparent,
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: 88,
+        height: 76,
         elevation: 0,
         backgroundColor: const Color(0xFF1C1917),
         surfaceTintColor: Colors.transparent,
-        indicatorColor: Colors.transparent,
+        indicatorColor: const Color(0xFFF59E0B).withOpacity(0.14),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final sel = states.contains(WidgetState.selected);
           return TextStyle(
-            fontSize: 10,
+            fontSize: 12,
             fontWeight: FontWeight.w700,
             color: sel ? amberDark : const Color(0xFFA8A29E),
           );
@@ -222,7 +268,7 @@ class QalamixApp extends StatelessWidget {
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final sel = states.contains(WidgetState.selected);
           return IconThemeData(
-            size: 19,
+            size: 22,
             color: sel ? amberDark : const Color(0xFFA8A29E),
           );
         }),
@@ -230,6 +276,7 @@ class QalamixApp extends StatelessWidget {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: const Color(0xFF0C0A09),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: const BorderSide(color: Color(0xFF44403C)),
@@ -240,14 +287,14 @@ class QalamixApp extends StatelessWidget {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: amberDark, width: 1.5),
+          borderSide: const BorderSide(color: amberDark, width: 2),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: const Color(0xFF1C1917),
         contentTextStyle:
-            const TextStyle(color: Color(0xFFFAFAF9), fontSize: 13),
+            const TextStyle(color: Color(0xFFFAFAF9), fontSize: 14),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
@@ -264,7 +311,7 @@ class QalamixApp extends StatelessWidget {
       cardTheme: darkTheme.cardTheme.copyWith(
         color: const Color(0xFF101114),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(16),
           side: const BorderSide(color: Color(0xFF1B1E24)),
         ),
       ),
