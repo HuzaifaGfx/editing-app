@@ -141,7 +141,7 @@ class QalamixHomeScreen extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildTopBar(context),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Text(
             'Welcome,',
             style: TextStyle(
@@ -161,7 +161,7 @@ class QalamixHomeScreen extends StatelessWidget {
               color: colorScheme.onSurface,
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           _buildSearchBar(context),
           const SizedBox(height: 12),
           _buildJobEntries(context),
@@ -250,7 +250,7 @@ class QalamixHomeScreen extends StatelessWidget {
             LearnStrip(onLearnTap: onLearnTap!),
           ],
           if (!projectsLoading && projects.length < 2) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             TemplateTeaserCard(
               projectCount: projects.length,
               onTap: onOpenTemplates,
@@ -280,7 +280,7 @@ class QalamixHomeScreen extends StatelessWidget {
                           Text(
                             'Make Exam Paper',
                             style: TextStyle(
-                              fontSize: 15,
+                              fontSize: 16,
                               fontWeight: FontWeight.w600,
                               color: colorScheme.onSurface,
                             ),
@@ -435,29 +435,29 @@ class QalamixHomeScreen extends StatelessWidget {
             Expanded(
               child: SpringScale(
                 child: _JobCard(
-                  glyph: '🛍️',
+                  icon: Icons.shopping_bag_rounded,
                   title: 'Shop photo',
                   subtitle: 'Remove BG • Export',
                   onTap: onShopPhoto ?? onRemoveBackground,
                 ),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             Expanded(
               child: SpringScale(
                 child: _JobCard(
-                  glyph: '🌙',
+                  icon: Icons.nightlight_round,
                   title: 'Eid post',
                   subtitle: 'Ready Eid design',
                   onTap: onEidPost ?? onOpenTemplates,
                 ),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             Expanded(
               child: SpringScale(
                 child: _JobCard(
-                  glyph: '💬',
+                  icon: Icons.chat_bubble_rounded,
                   title: 'Status',
                   subtitle: '9:16 WhatsApp',
                   onTap: onStatusPost ?? onCreate,
@@ -482,7 +482,7 @@ class QalamixHomeScreen extends StatelessWidget {
           index: 0,
           child: SpringScale(child: _HeroTile(onTap: onRemoveBackground)),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -491,7 +491,7 @@ class QalamixHomeScreen extends StatelessWidget {
                 index: 1,
                 child: SpringScale(
                   child: _BentoTile(
-                    glyph: '✨',
+                    icon: Icons.auto_awesome_rounded,
                     title: 'AI Enhance',
                     subtitle: 'Sharpen your photos',
                     tinted: true,
@@ -500,13 +500,13 @@ class QalamixHomeScreen extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             Expanded(
               child: QalamixStaggeredEntrance(
                 index: 2,
                 child: SpringScale(
                   child: _BentoTile(
-                    glyph: '＋',
+                    icon: Icons.add_rounded,
                     title: 'New Project',
                     subtitle: 'Start from a blank canvas',
                     onTap: onCreate,
@@ -516,18 +516,18 @@ class QalamixHomeScreen extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         QalamixStaggeredEntrance(
           index: 3,
           child:
               SpringScale(child: _ReadyTemplatesTile(onTap: onOpenTemplates)),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         QalamixStaggeredEntrance(
           index: 4,
           child: SpringScale(
             child: _BentoTile(
-              glyph: 'Ｔ',
+              icon: Icons.text_fields_rounded,
               title: 'Urdu Fonts',
               subtitle: 'Nastaliq + 40 fonts',
               onTap: onFontPicker,
@@ -662,17 +662,19 @@ class _HeroTile extends StatelessWidget {
 }
 
 /// Job-first card (studio simplification, Phase 3): one compact card per
-/// job — glyph, title, one-line subtitle. Same radius / border language
-/// as [_BentoTile], amber-tinted so the jobs read as the fast path.
+/// job — vector icon, title, one-line subtitle. Same radius / border
+/// language as [_BentoTile], amber-tinted so the jobs read as the fast
+/// path. Icons are Material vector icons, never emoji (UI/UX Pro Max
+/// pro-rules).
 class _JobCard extends StatelessWidget {
   const _JobCard({
-    required this.glyph,
+    required this.icon,
     required this.title,
     required this.subtitle,
     required this.onTap,
   });
 
-  final String glyph;
+  final IconData icon;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
@@ -701,12 +703,10 @@ class _JobCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                glyph,
-                style: TextStyle(
-                  fontSize: 18,
-                  color: colorScheme.onSurface,
-                ),
+              Icon(
+                icon,
+                size: QalamDesign.iconMedium,
+                color: colorScheme.onSurface,
               ),
               const SizedBox(height: 6),
               Text(
@@ -714,7 +714,7 @@ class _JobCard extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: FontWeight.w800,
                   color: colorScheme.onSurface,
                 ),
@@ -727,7 +727,7 @@ class _JobCard extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: colorScheme.onSurface.withOpacity(0.75),
+                  color: colorScheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -743,14 +743,14 @@ class _JobCard extends StatelessWidget {
 /// #1C1917 (dark) with a #FDE68A (light) / #292524 (dark) border.
 class _BentoTile extends StatelessWidget {
   const _BentoTile({
-    required this.glyph,
+    required this.icon,
     required this.title,
     this.subtitle,
     this.tinted = false,
     required this.onTap,
   });
 
-  final String glyph;
+  final IconData icon;
   final String title;
   final String? subtitle;
   final bool tinted;
@@ -791,12 +791,10 @@ class _BentoTile extends StatelessWidget {
                 width: 32,
                 height: 32,
                 alignment: Alignment.center,
-                child: Text(
-                  glyph,
-                  style: TextStyle(
-                    fontSize: 16,
-                    color: colorScheme.onSurface,
-                  ),
+                child: Icon(
+                  icon,
+                  size: QalamDesign.iconMedium,
+                  color: colorScheme.onSurface,
                 ),
               ),
               const SizedBox(height: 8),
@@ -819,7 +817,7 @@ class _BentoTile extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
-                    color: colorScheme.onSurface.withOpacity(0.85),
+                    color: colorScheme.onSurfaceVariant,
                   ),
                 ),
             ],

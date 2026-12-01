@@ -19,6 +19,8 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+
+import 'design_system.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -310,7 +312,7 @@ class _WelcomePage extends StatelessWidget {
               onPressed: onContinue,
               style: FilledButton.styleFrom(
                 backgroundColor: const Color(0xFFF59E0B),
-                foregroundColor: const Color(0xFF1C1917),
+                foregroundColor: QalamDesign.ink,
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
@@ -360,7 +362,7 @@ class _BenefitRow extends StatelessWidget {
             color: const Color(0xFFF59E0B).withOpacity(0.14),
             borderRadius: BorderRadius.circular(12),
           ),
-          child: Icon(icon, size: 18, color: const Color(0xFFB45309)),
+          child: Icon(icon, size: 18, color: QalamDesign.accentTextLight),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -398,7 +400,7 @@ class _PickPage extends StatelessWidget {
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w800,
-              color: Color(0xFFB45309),
+              color: QalamDesign.accentTextLight,
             ),
           ),
           const SizedBox(height: 6),
@@ -541,12 +543,12 @@ class _PickCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisAlignment: MainAxisAlignment.center,
           children: <Widget>[
-            Icon(icon, size: 24, color: const Color(0xFFB45309)),
+            Icon(icon, size: 24, color: QalamDesign.accentTextLight),
             const SizedBox(height: 6),
             Text(
               title,
               style: const TextStyle(
-                fontSize: 13,
+                fontSize: 14,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -734,7 +736,7 @@ class _CoachMarksOverlayState extends State<CoachMarksOverlay> {
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
-                      color: Color(0xFFB45309),
+                      color: QalamDesign.accentTextLight,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -751,7 +753,7 @@ class _CoachMarksOverlayState extends State<CoachMarksOverlay> {
                   Text(
                     step.body,
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 14,
                       fontWeight: FontWeight.w600,
                       color: colors.onSurfaceVariant,
                       height: 1.4,
@@ -775,7 +777,7 @@ class _CoachMarksOverlayState extends State<CoachMarksOverlay> {
                       onPressed: _next,
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFFF59E0B),
-                        foregroundColor: const Color(0xFF1C1917),
+                        foregroundColor: QalamDesign.ink,
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
