@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
+
 const _amber = Color(0xFFF59E0B);
 const _amberDark = Color(0xFFB45309);
 
@@ -48,7 +50,7 @@ class LearnStrip extends StatelessWidget {
           children: [
             const Text(
               'Learn in 30 Seconds',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
             ),
             const Spacer(),
             Text(
@@ -277,8 +279,8 @@ class RecentProjectCardV3 extends StatelessWidget {
           value: 'delete',
           child: ListTile(
             leading:
-                Icon(Icons.delete_rounded, size: 18, color: Color(0xFFDC2626)),
-            title: Text('Delete', style: TextStyle(color: Color(0xFFDC2626))),
+                Icon(Icons.delete_rounded, size: 18, color: QalamDesign.danger),
+            title: Text('Delete', style: TextStyle(color: QalamDesign.danger)),
             contentPadding: EdgeInsets.zero,
             dense: true,
           ),
@@ -361,7 +363,7 @@ class RecentProjectCardV3 extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 13,
+                        fontSize: 14,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -449,7 +451,7 @@ class HomeGhostEmptyState extends StatelessWidget {
               size: 24,
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           const Text(
             'Your first design will appear here',
             textAlign: TextAlign.center,
@@ -509,7 +511,7 @@ class ProjectsEmptyState extends StatelessWidget {
             size: 40,
             color: colorScheme.onSurfaceVariant.withOpacity(0.6),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           const Text(
             'No projects yet',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
@@ -583,7 +585,7 @@ class SearchNoResultsState extends StatelessWidget {
             size: 44,
             color: colorScheme.onSurfaceVariant.withOpacity(0.55),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Text(
             'No results for "$query"',
             textAlign: TextAlign.center,

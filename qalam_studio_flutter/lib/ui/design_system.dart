@@ -1,7 +1,8 @@
 // Qalamix design system.
 //
 // One place for the visual tokens every screen shares, following the
-// professional modern UI skill: calm editorial style, one accent,
+// professional modern UI skill and UI/UX Pro Max (downloaded from
+// GitHub, nextlevelbuilder/ui-ux-pro-max-skill): calm editorial style, one accent,
 // an 8 point spacing scale, a type scale with a 12 point floor, and
 // accessible contrast in both light and dark mode.
 //
@@ -73,6 +74,10 @@ class QalamDesign {
   // at least 44.
   static const double primaryButtonHeight = 48;
   static const double minTouchTarget = 44;
+
+  // Icon sizes. One family, one size per level (UI/UX Pro Max
+  // pro-rules: consistent icon sizing, 24 for tile glyphs).
+  static const double iconMedium = 24;
 
   // Type scale. The smallest size in the system is 12, so no label
   // in the app should go below it.
