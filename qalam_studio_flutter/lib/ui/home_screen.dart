@@ -8,7 +8,6 @@ import 'home_polish.dart';
 import 'motion.dart';
 
 const _amber = Color(0xFFF59E0B);
-const _amberDark = Color(0xFFD97706);
 
 /// Grade 1 home screen (mockup screen ① + polish screen ⑳): app top bar,
 /// greeting, search, job-first entries, bento grid, recent projects and a
