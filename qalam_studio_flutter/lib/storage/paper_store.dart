@@ -440,6 +440,16 @@ class PaperStore {
     return rows.map((r) => r['subject'] as String).toList();
   }
 
+  /// Distinct classes present in the bank, for the bank Class filter.
+  Future<List<String>> bankClasses() async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      'SELECT DISTINCT class_name FROM questions '
+      'WHERE class_name != "" ORDER BY class_name ASC',
+    );
+    return rows.map((r) => r['class_name'] as String).toList();
+  }
+
   Future<void> _touchPaper(Database db, String paperId) async {
     await db.update(
       'papers',

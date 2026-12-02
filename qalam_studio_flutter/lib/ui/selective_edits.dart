@@ -36,6 +36,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
+
 import '../engine/filter_matrix.dart';
 import '../models/design_project.dart';
 
@@ -292,14 +294,14 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
                       ),
                       borderRadius: BorderRadius.circular(20),
                     ),
-                    child: const Center(
+                    child: Center(
                       child: Text(
                         'No photo — connect a photo to preview',
                         style: TextStyle(
                           fontFamily: 'PlusJakartaSans',
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: Colors.black54,
+                          color: QalamDesign.muted(context),
                         ),
                       ),
                     ),
@@ -430,11 +432,11 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
               _points.isEmpty
                   ? 'tap the photo to add a point'
                   : '${_points.length} point${_points.length == 1 ? '' : 's'} saved for the masked engine',
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'PlusJakartaSans',
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFF92400E),
+                color: QalamDesign.accentText(context),
               ),
             ),
             const Spacer(),
@@ -554,7 +556,7 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
             ),
           ],
         ),
-        const Text(
+        Text(
           'Edits apply to the whole photo. Control points are saved for '
           'the masked engine (3 Dec) — they don\'t change the photo yet. '
           'Subject / Sky / Background masks and Structure are hidden until '
@@ -562,7 +564,7 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
           style: TextStyle(
             fontFamily: 'PlusJakartaSans',
             fontSize: 11,
-            color: Colors.black54,
+            color: QalamDesign.muted(context),
           ),
         ),
       ],

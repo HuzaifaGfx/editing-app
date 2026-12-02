@@ -20,6 +20,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
+
 /// Word-by-word Roman Urdu -> Urdu script map.
 ///
 /// Covers the mockup's own map plus greetings, common verbs, Eid / shaadi
@@ -263,7 +265,9 @@ class _RomanUrduTextPanelState extends State<RomanUrduTextPanel> {
               fontFamily: 'PlusJakartaSans',
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: selected ? Colors.white : Colors.black87,
+              color: selected
+                  ? Theme.of(context).colorScheme.onPrimary
+                  : Theme.of(context).colorScheme.onSurface,
             ),
           ),
         ),
@@ -327,23 +331,23 @@ class _RomanUrduTextPanelState extends State<RomanUrduTextPanel> {
             child: Text(
               _controller.text.trim().isEmpty ? 'عید مبارک' : _converted,
               textDirection: TextDirection.rtl,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'NotoNastaliqUrdu',
                 fontSize: 20,
                 height: 2.0,
                 letterSpacing: 0,
-                color: Color(0xFF92400E),
+                color: QalamDesign.accentText(context),
               ),
             ),
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Type “Eid Mubarak” — it becomes عید مبارک. Words not in the '
             'dictionary stay as typed.',
             style: TextStyle(
               fontFamily: 'PlusJakartaSans',
               fontSize: 11,
-              color: Colors.black54,
+              color: QalamDesign.muted(context),
             ),
           ),
         ],

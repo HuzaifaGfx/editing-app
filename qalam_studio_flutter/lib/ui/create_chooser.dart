@@ -22,7 +22,7 @@ library;
 
 import 'package:flutter/material.dart';
 
-const Color _amber = Color(0xFFF59E0B);
+import 'design_system.dart';
 
 /// The six creation entry points on the sheet.
 enum CreateChoice { photo, template, collage, blankColour, scan, paper }
@@ -84,7 +84,7 @@ class RecentProject {
   const RecentProject({
     required this.id,
     required this.name,
-    this.color = _amber,
+    this.color = QalamDesign.accent,
   });
 
   final String id;
@@ -159,6 +159,32 @@ class _CreateChooserSheetState extends State<CreateChooserSheet> {
   }
 
   Widget _tile(CreateChoice choice, {bool wide = false}) {
+    // Labels are centred with ellipsis so they always sit inside the
+    // tile: the old 2.2 aspect grid forced a fixed tile height the
+    // content could not meet, so subtitles stuck out below the box.
+    final title = Text(
+      _choiceTitle(choice),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        fontFamily: 'PlusJakartaSans',
+        fontSize: 13,
+        fontWeight: FontWeight.w800,
+        color: Theme.of(context).colorScheme.onSurface,
+      ),
+    );
+    final subtitle = Text(
+      _choiceSubtitle(choice),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        fontFamily: 'PlusJakartaSans',
+        fontSize: 12,
+        color: QalamDesign.muted(context),
+      ),
+    );
     return InkWell(
       onTap: () => widget.onChoose(choice, _size),
       borderRadius: BorderRadius.circular(12),
@@ -171,54 +197,55 @@ class _CreateChooserSheetState extends State<CreateChooserSheet> {
         child: wide
             ? Row(
                 children: [
-                  Icon(_choiceIcon(choice), size: 22, color: _amber),
+                  Icon(
+                    _choiceIcon(choice),
+                    size: 22,
+                    color: QalamDesign.accent,
+                  ),
                   const SizedBox(width: 10),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _choiceTitle(choice),
-                        style: const TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _choiceTitle(choice),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
                         ),
-                      ),
-                      Text(
-                        _choiceSubtitle(choice),
-                        style: const TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 11,
-                          color: Colors.black54,
+                        Text(
+                          _choiceSubtitle(choice),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 12,
+                            color: QalamDesign.muted(context),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ],
               )
             : Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(_choiceIcon(choice), size: 22, color: _amber),
+                  Icon(
+                    _choiceIcon(choice),
+                    size: 22,
+                    color: QalamDesign.accent,
+                  ),
                   const SizedBox(height: 8),
-                  Text(
-                    _choiceTitle(choice),
-                    style: const TextStyle(
-                      fontFamily: 'PlusJakartaSans',
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  Text(
-                    _choiceSubtitle(choice),
-                    style: const TextStyle(
-                      fontFamily: 'PlusJakartaSans',
-                      fontSize: 11,
-                      color: Colors.black54,
-                    ),
-                  ),
+                  title,
+                  subtitle,
                 ],
               ),
       ),
@@ -245,39 +272,43 @@ class _CreateChooserSheetState extends State<CreateChooserSheet> {
               ),
             ),
             const SizedBox(height: 12),
-            const Text(
+            Text(
               'Create new',
               style: TextStyle(
                 fontFamily: 'PlusJakartaSans',
                 fontSize: 17,
                 fontWeight: FontWeight.w800,
+                color: Theme.of(context).colorScheme.onSurface,
               ),
             ),
             const SizedBox(height: 12),
-            GridView.count(
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-              childAspectRatio: 2.2,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _tile(CreateChoice.photo),
-                _tile(CreateChoice.template),
-                _tile(CreateChoice.collage),
-                _tile(CreateChoice.blankColour),
+                Expanded(child: _tile(CreateChoice.photo)),
+                const SizedBox(width: 8),
+                Expanded(child: _tile(CreateChoice.template)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _tile(CreateChoice.collage)),
+                const SizedBox(width: 8),
+                Expanded(child: _tile(CreateChoice.blankColour)),
               ],
             ),
             const SizedBox(height: 8),
             _tile(CreateChoice.scan, wide: true),
             const SizedBox(height: 16),
-            const Text(
+            Text(
               'Size',
               style: TextStyle(
                 fontFamily: 'PlusJakartaSans',
                 fontSize: 12,
                 fontWeight: FontWeight.w800,
-                color: Colors.black54,
+                color: QalamDesign.muted(context),
               ),
             ),
             const SizedBox(height: 8),
@@ -289,25 +320,27 @@ class _CreateChooserSheetState extends State<CreateChooserSheet> {
                     label: Text(size),
                     selected: _size == size,
                     onSelected: (_) => setState(() => _size = size),
-                    selectedColor: _amber.withOpacity(0.18),
+                    selectedColor: QalamDesign.accent.withOpacity(0.18),
                     labelStyle: TextStyle(
                       fontFamily: 'PlusJakartaSans',
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: _size == size ? const Color(0xFF92400E) : null,
+                      color: _size == size
+                          ? QalamDesign.accentText(context)
+                          : Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
               ],
             ),
             if (widget.recents.isNotEmpty) ...[
               const SizedBox(height: 16),
-              const Text(
+              Text(
                 'My Projects — Continue',
                 style: TextStyle(
                   fontFamily: 'PlusJakartaSans',
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
-                  color: Colors.black54,
+                  color: QalamDesign.muted(context),
                 ),
               ),
               const SizedBox(height: 8),

@@ -46,6 +46,7 @@ import 'selective_edits.dart';
 import 'motion.dart';
 import 'new_project_sheet.dart';
 import 'onboarding_screen.dart';
+import 'ocr_screen.dart';
 import 'paper_screens.dart';
 import 'paywall_screen.dart';
 import 'pdf_import.dart';
@@ -3130,7 +3131,7 @@ class _StudioScreenState extends State<StudioScreen>
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
-                                      'Design · Docs · Security Blend',
+                                      'Design · Docs · Scan',
                                       style: TextStyle(
                                         fontFamily: 'PlusJakartaSans',
                                         fontSize: 12.5,
@@ -3374,7 +3375,7 @@ class _StudioScreenState extends State<StudioScreen>
   }
 
   /// Mockup Create button: 52×52 filled amber rounded square (radius
-  /// 19, white "+" 26px w300, amber shadow) with the "Create" label
+  /// 19, white "+" icon 26px, amber shadow) with the "Create" label
   /// below in amber-dark 10px w700. The label is baked into the icon
   /// widget because NavigationBar styles all labels the same.
   Widget _buildCreateNavButton() {
@@ -3396,16 +3397,17 @@ class _StudioScreenState extends State<StudioScreen>
             ],
           ),
           alignment: Alignment.center,
-          child: const Text(
-            '+',
-            style: TextStyle(
-              fontSize: 26,
-              fontWeight: FontWeight.w300,
-              color: Colors.white,
-            ),
+          // An Icon is a tight box, so Alignment.center puts the plus
+          // exactly in the middle. A Text('+') never is: the glyph sits
+          // on the font baseline inside the line box, so it rendered
+          // visibly off-centre in the square.
+          child: const Icon(
+            Icons.add_rounded,
+            size: 26,
+            color: Colors.white,
           ),
         ),
-        const SizedBox(height: 3),
+        const SizedBox(height: 4),
         Text(
           'Create',
           style: TextStyle(
@@ -9191,6 +9193,7 @@ class _StudioScreenState extends State<StudioScreen>
         _docsTool = null;
       }),
       onOpenPaperMaker: _openPaperMaker,
+      onOpenOcr: _openOcrScreen,
       // Phase 2 integration (W3 job entries): start a job directly
       // instead of opening the empty studio — Shop photo runs the BG
       // remover, Eid post opens the template, Status opens a blank 9:16.
@@ -9227,6 +9230,18 @@ class _StudioScreenState extends State<StudioScreen>
     return QalamixTemplatesScreen(
       onUseTemplate: _useTemplate,
       onOpenTemplate: _openTemplateDetail,
+    );
+  }
+
+  /// Image to Text (OCR): ML Kit on-device text recognition. Reached
+  /// from the Home "Image to Text" tile.
+  void _openOcrScreen() {
+    unawaited(
+      Navigator.of(context).push(
+        QalamixPageRoute<void>(
+          page: const OcrScreen(),
+        ),
+      ),
     );
   }
 
