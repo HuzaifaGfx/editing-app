@@ -40,7 +40,6 @@ class QalamixHomeScreen extends StatelessWidget {
     required this.onFontPicker,
     required this.onNotificationsTap,
     this.onOpenPaperMaker,
-    this.onOpenOcr,
     this.onShopPhoto,
     this.onEidPost,
     this.onStatusPost,
@@ -73,9 +72,6 @@ class QalamixHomeScreen extends StatelessWidget {
 
   /// Opens Paper Maker (My Papers). Null falls back to [onOpenDocsTools].
   final VoidCallback? onOpenPaperMaker;
-
-  /// Opens Image to Text (OCR). Null hides the tile.
-  final VoidCallback? onOpenOcr;
 
   final VoidCallback onFontPicker;
   final VoidCallback onNotificationsTap;
@@ -531,20 +527,6 @@ class QalamixHomeScreen extends StatelessWidget {
             ),
           ),
         ),
-        if (onOpenOcr != null) ...[
-          const SizedBox(height: 12),
-          QalamixStaggeredEntrance(
-            index: 5,
-            child: SpringScale(
-              child: _BentoTile(
-                icon: Icons.document_scanner_rounded,
-                title: 'Image to Text',
-                subtitle: 'English text from a photo',
-                onTap: onOpenOcr!,
-              ),
-            ),
-          ),
-        ],
       ],
     );
   }
