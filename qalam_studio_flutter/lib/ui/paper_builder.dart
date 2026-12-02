@@ -292,6 +292,20 @@ class _PaperBuilderScreenState extends State<PaperBuilderScreen> {
     await _reload();
   }
 
+  /// New Paper with no sections yet: create the first section
+  /// automatically and open the question sheet straight away, so the
+  /// user never lands on an empty screen with no way to add a question.
+  Future<void> _addFirstQuestion() async {
+    final paper = _paper;
+    if (paper == null) return;
+    final section = await PaperStore.instance.addSection(
+      paperId: paper.id,
+      title: 'Section A',
+      marksPerQuestionDefault: 2,
+    );
+    await _addQuestion(section);
+  }
+
   Future<void> _openBank(PaperSection section) async {
     await showPaperBankSheet(
       context: context,
@@ -367,6 +381,8 @@ class _PaperBuilderScreenState extends State<PaperBuilderScreen> {
                     children: [
                       _PaperSummaryCard(paper: paper),
                       const SizedBox(height: 8),
+                      if (paper.sections.isEmpty)
+                        _EmptyPaperCard(onAddQuestion: _addFirstQuestion),
                       ...paper.sections.map(
                         (section) => _SectionCard(
                           section: section,
@@ -457,7 +473,31 @@ class _TotalBar extends StatelessWidget {
         ? 'Total: $total marks'
         : matches
             ? 'Total: $total / $target marks'
-            : 'Total: $total / $target marks — ${target - total} marks short';
+            : total > target
+                ? 'Total: $total / $target marks — '
+                    '${total - target} marks over'
+                : 'Total: $total / $target marks — '
+                    '${target - total} marks short';
+    // Preview of an empty paper shows nothing, so keep it disabled
+    // until at least one question exists.
+    final canPreview = paper.questionCount > 0;
+    final labelText = Text(
+      label,
+      softWrap: true,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontWeight: FontWeight.w800,
+        fontSize: 14,
+        color: matches ? QalamDesign.success : QalamDesign.danger,
+      ),
+    );
+    final previewButton = FilledButton.icon(
+      onPressed: canPreview ? onPreview : null,
+      style: FilledButton.styleFrom(backgroundColor: QalamDesign.accent),
+      icon: const Icon(Icons.visibility_outlined),
+      label: const Text('Preview'),
+    );
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
       decoration: BoxDecoration(
@@ -468,25 +508,71 @@ class _TotalBar extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: Row(
+        // Defensive layout: on a narrow screen the label and the
+        // Preview button stack instead of the label being squeezed
+        // to one-character width (the vertical total bar seen on
+        // Lee's phone). The bar can never render vertically now.
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth < 380) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  labelText,
+                  const SizedBox(height: 8),
+                  previewButton,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: labelText),
+                const SizedBox(width: 12),
+                previewButton,
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Shown when a paper has no sections yet: explains the step and
+/// offers a direct Add Question action (which auto-creates the
+/// first section) instead of an empty screen.
+class _EmptyPaperCard extends StatelessWidget {
+  const _EmptyPaperCard({required this.onAddQuestion});
+
+  final VoidCallback onAddQuestion;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 14,
-                  color: matches
-                      ? QalamDesign.success
-                      : QalamDesign.danger,
-                ),
+            const Text(
+              'No questions yet',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Add your first question — a section will be created '
+              'for it automatically. You can rename the section later.',
+              style: TextStyle(
+                fontSize: 13,
+                color: QalamDesign.muted(context),
               ),
             ),
+            const SizedBox(height: 12),
             FilledButton.icon(
-              onPressed: onPreview,
-              style: FilledButton.styleFrom(backgroundColor: QalamDesign.accent),
-              icon: const Icon(Icons.visibility_outlined),
-              label: const Text('Preview'),
+              onPressed: onAddQuestion,
+              icon: const Icon(Icons.add),
+              label: const Text('Add Question'),
             ),
           ],
         ),
