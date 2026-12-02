@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
 import 'flag_store.dart';
 
 const _amber = Color(0xFFF59E0B);
@@ -8,8 +9,7 @@ const _amberDark = Color(0xFFB45309);
 /// Pro paywall — mockup screen ⑱.
 ///
 /// Monthly Rs 299 pre-selected vs Yearly Rs 1,999 "Save 44%", a 7-day free
-/// trial with a Day-0 / Day-5 / Day-7 timeline, and the price anchor
-/// "CapCut Pro Rs 5,600/mo — Qalamix sirf Rs 299/mo".
+/// trial with a Day-0 / Day-5 / Day-7 timeline.
 ///
 /// Locked (PRO) — object eraser, premium templates/fonts, premium presets,
 /// HD export, ad-free.
@@ -324,13 +324,13 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
                     color: _amber.withOpacity(0.12),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Text(
+                  child: Text(
                     'Pro payments open with the Play Store launch — '
                     'prices below are a preview. Nothing is charged today.',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFF92400E),
+                      color: QalamDesign.accentText(context),
                     ),
                   ),
                 ),
@@ -369,24 +369,6 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
                     : 'The trial ends — charging starts only once payments open',
               ),
               const SizedBox(height: 14),
-              Container(
-                width: double.infinity,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(
-                  color: _amber.withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Text(
-                  'Compare: CapCut Pro Rs 5,600/mo — Qalamix sirf Rs 299/mo',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF92400E),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
               const Text(
                 'Unlock with PRO',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),

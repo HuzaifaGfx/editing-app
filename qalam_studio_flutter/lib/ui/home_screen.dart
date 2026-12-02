@@ -7,8 +7,6 @@ import 'design_system.dart';
 import 'home_polish.dart';
 import 'motion.dart';
 
-const _amber = Color(0xFFF59E0B);
-
 /// Grade 1 home screen (mockup screen ① + polish screen ⑳): app top bar,
 /// greeting, search, job-first entries, bento grid, recent projects and a
 /// Docs Tools entry. Pure UI — every action is a callback.
@@ -42,6 +40,7 @@ class QalamixHomeScreen extends StatelessWidget {
     required this.onFontPicker,
     required this.onNotificationsTap,
     this.onOpenPaperMaker,
+    this.onOpenOcr,
     this.onShopPhoto,
     this.onEidPost,
     this.onStatusPost,
@@ -74,6 +73,9 @@ class QalamixHomeScreen extends StatelessWidget {
 
   /// Opens Paper Maker (My Papers). Null falls back to [onOpenDocsTools].
   final VoidCallback? onOpenPaperMaker;
+
+  /// Opens Image to Text (OCR). Null hides the tile.
+  final VoidCallback? onOpenOcr;
 
   final VoidCallback onFontPicker;
   final VoidCallback onNotificationsTap;
@@ -311,7 +313,7 @@ class QalamixHomeScreen extends StatelessWidget {
     );
   }
 
-  /// Mockup app top bar: "Q Qalamix" left; bell + avatar "H" right.
+  /// Mockup app top bar: logo left; bell + avatar "H" right.
   /// Phase E: the bell keeps its 36px visual circle but gets a 48px
   /// hit area; the avatar is decorative only (no tap — it used to open
   /// Docs Tools, a mislabelled affordance; Docs has one entry, More
@@ -319,23 +321,18 @@ class QalamixHomeScreen extends StatelessWidget {
   /// More > App > Theme.
   Widget _buildTopBar(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Row(
       children: [
-        Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: _amber,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          alignment: Alignment.center,
-          child: const Text(
-            'Q',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              color: QalamDesign.ink,
-            ),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Image.asset(
+            isDark
+                ? 'assets/images/qalamix_logo_dark.png'
+                : 'assets/images/qalamix_logo.jpg',
+            width: 44,
+            height: 44,
+            fit: BoxFit.cover,
           ),
         ),
         const SizedBox(width: 12),
@@ -534,6 +531,20 @@ class QalamixHomeScreen extends StatelessWidget {
             ),
           ),
         ),
+        if (onOpenOcr != null) ...[
+          const SizedBox(height: 12),
+          QalamixStaggeredEntrance(
+            index: 5,
+            child: SpringScale(
+              child: _BentoTile(
+                icon: Icons.document_scanner_rounded,
+                title: 'Image to Text',
+                subtitle: 'English text from a photo',
+                onTap: onOpenOcr!,
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }

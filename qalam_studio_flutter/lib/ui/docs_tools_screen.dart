@@ -105,21 +105,15 @@ class QalamixDocsToolsScreen extends StatelessWidget {
           const SizedBox(height: 12),
           Row(
             children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: _amber,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                alignment: Alignment.center,
-                child: const Text(
-                  'Q',
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                  ),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.asset(
+                  Theme.of(context).brightness == Brightness.dark
+                      ? 'assets/images/qalamix_logo_dark.png'
+                      : 'assets/images/qalamix_logo.jpg',
+                  width: 34,
+                  height: 34,
+                  fit: BoxFit.cover,
                 ),
               ),
               const SizedBox(width: 9),

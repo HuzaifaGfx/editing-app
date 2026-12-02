@@ -14,17 +14,15 @@
 // S6: Question Bank — past questions, filter by subject + class +
 // type + search; tap adds a COPY to the current section.
 
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
 
 import '../paper/paper_models.dart';
 import '../paper/paper_pdf.dart';
 import '../storage/paper_store.dart';
+import 'design_system.dart';
 import 'paper_screens.dart';
-
-const _amber = Color(0xFFF59E0B);
 
 // ---------------------------------------------------------------- S3 ---
 
@@ -104,7 +102,7 @@ class _PaperBuilderScreenState extends State<PaperBuilderScreen> {
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: Colors.red.shade600,
+              backgroundColor: QalamDesign.danger,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Delete'),
@@ -143,6 +141,7 @@ class _PaperBuilderScreenState extends State<PaperBuilderScreen> {
             TextField(
               controller: marksController,
               keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               decoration: const InputDecoration(
                 labelText: 'Marks per question',
                 border: OutlineInputBorder(),
@@ -158,7 +157,9 @@ class _PaperBuilderScreenState extends State<PaperBuilderScreen> {
           FilledButton(
             onPressed: () {
               final title = titleController.text.trim();
-              final marks = int.tryParse(marksController.text.trim()) ?? 2;
+              final marks =
+                  (int.tryParse(marksController.text.trim()) ?? 2)
+                      .clamp(1, 100);
               Navigator.of(ctx).pop(title.isEmpty ? null : (title, marks));
             },
             child: const Text('Add'),
@@ -256,7 +257,7 @@ class _PaperBuilderScreenState extends State<PaperBuilderScreen> {
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: Colors.red.shade600,
+              backgroundColor: QalamDesign.danger,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Delete'),
@@ -301,6 +302,31 @@ class _PaperBuilderScreenState extends State<PaperBuilderScreen> {
   }
 
   Future<void> _deleteQuestion(PaperQuestion question) async {
+    final text = question.text.trim();
+    final shown = text.length > 80 ? '${text.substring(0, 80)}…' : text;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete question?'),
+        content: Text(
+          '"$shown" will be deleted. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: QalamDesign.danger,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
     await PaperStore.instance.deleteQuestion(question.id);
     await _reload();
   }
@@ -397,7 +423,7 @@ class _PaperSummaryCard extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Row(
           children: [
-            const Icon(Icons.school_outlined, color: _amber),
+            const Icon(Icons.school_outlined, color: QalamDesign.accent),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
@@ -449,14 +475,16 @@ class _TotalBar extends StatelessWidget {
                 label,
                 style: TextStyle(
                   fontWeight: FontWeight.w800,
-                  fontSize: 15,
-                  color: matches ? Colors.green.shade700 : Colors.red.shade700,
+                  fontSize: 14,
+                  color: matches
+                      ? QalamDesign.success
+                      : QalamDesign.danger,
                 ),
               ),
             ),
             FilledButton.icon(
               onPressed: onPreview,
-              style: FilledButton.styleFrom(backgroundColor: _amber),
+              style: FilledButton.styleFrom(backgroundColor: QalamDesign.accent),
               icon: const Icon(Icons.visibility_outlined),
               label: const Text('Preview'),
             ),
@@ -560,10 +588,21 @@ class _SectionCard extends StatelessWidget {
                     section.instruction,
                     style: TextStyle(
                       fontSize: 12,
-                      color: Theme.of(context)
-                          .colorScheme
-                          .onSurface
-                          .withOpacity(0.6),
+                      color: QalamDesign.muted(context),
+                    ),
+                  ),
+                ),
+              ),
+            if (section.questions.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'No questions yet — tap Add Question to start.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: QalamDesign.muted(context),
                     ),
                   ),
                 ),
@@ -594,14 +633,15 @@ class _SectionCard extends StatelessWidget {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-              child: Row(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: [
                   FilledButton.tonalIcon(
                     onPressed: onAddQuestion,
                     icon: const Icon(Icons.add, size: 18),
                     label: const Text('Add Question'),
                   ),
-                  const SizedBox(width: 8),
                   OutlinedButton.icon(
                     onPressed: onFromBank,
                     icon: const Icon(Icons.folder_open_outlined, size: 18),
@@ -645,8 +685,8 @@ class _QuestionRow extends StatelessWidget {
       onTap: onTap,
       leading: CircleAvatar(
         radius: 16,
-        backgroundColor: _amber.withOpacity(0.15),
-        foregroundColor: _amber,
+        backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+        foregroundColor: QalamDesign.accent,
         child: Text(
           '$number',
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
@@ -654,7 +694,11 @@ class _QuestionRow extends StatelessWidget {
       ),
       title: Row(
         children: [
-          Icon(_typeIcon, size: 16, color: Colors.grey.shade600),
+          Icon(
+            _typeIcon,
+            size: QalamDesign.iconMedium,
+            color: QalamDesign.muted(context),
+          ),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
@@ -677,7 +721,13 @@ class _QuestionRow extends StatelessWidget {
           ),
           ReorderableDragStartListener(
             index: index,
-            child: const Icon(Icons.drag_handle, color: Colors.grey),
+            child: const SizedBox(
+              width: 44,
+              height: 44,
+              child: Center(
+                child: Icon(Icons.drag_handle, color: Colors.grey),
+              ),
+            ),
           ),
         ],
       ),
@@ -839,6 +889,8 @@ class _QuestionSheetState extends State<_QuestionSheet> {
   Future<void> _saveAndAddNext() async {
     if (!await _saveOnce()) return;
     // Reset the form, keep the sheet open — 10 MCQs in ~3 min.
+    // Marks go back to the current type's default so the next
+    // question does not inherit the last one's marks.
     setState(() {
       _textController.clear();
       for (final c in _optionControllers) {
@@ -846,8 +898,15 @@ class _QuestionSheetState extends State<_QuestionSheet> {
       }
       _answerController.clear();
       _correctIndex = null;
+      _marks = _defaultMarksFor(_type);
     });
   }
+
+  static int _defaultMarksFor(PaperQuestionType type) => switch (type) {
+        PaperQuestionType.mcq => 1,
+        PaperQuestionType.short => 2,
+        PaperQuestionType.long => 5,
+      };
 
   Future<void> _delete() async {
     final q = widget.question;
@@ -857,16 +916,44 @@ class _QuestionSheetState extends State<_QuestionSheet> {
     Navigator.of(context).pop();
   }
 
+  Future<void> _maybeSetType(PaperQuestionType type) async {
+    if (type == _type) return;
+    // Switching away from MCQ discards the 4 options — confirm first.
+    if (_type == PaperQuestionType.mcq &&
+        _optionControllers.any((c) => c.text.trim().isNotEmpty)) {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Switch question type?'),
+          content: const Text(
+            'The 4 MCQ options will be discarded. This cannot be undone.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: QalamDesign.accent,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Discard & switch'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true) return;
+    }
+    _setType(type);
+  }
+
   void _setType(PaperQuestionType type) {
     setState(() {
       _type = type;
       // Marks default follows the type when switching on a new question.
       if (!_isEdit) {
-        _marks = switch (type) {
-          PaperQuestionType.mcq => 1,
-          PaperQuestionType.short => 2,
-          PaperQuestionType.long => 5,
-        };
+        _marks = _defaultMarksFor(type);
       }
     });
   }
@@ -906,7 +993,7 @@ class _QuestionSheetState extends State<_QuestionSheet> {
                   (t) => ChoiceChip(
                     label: Text(t.label),
                     selected: _type == t,
-                    onSelected: (_) => _setType(t),
+                    onSelected: (_) => _maybeSetType(t),
                   ),
                 )
                 .toList(),
@@ -1006,10 +1093,10 @@ class _QuestionSheetState extends State<_QuestionSheet> {
           FilledButton(
             onPressed: _valid && !_saving ? _saveAndClose : null,
             style: FilledButton.styleFrom(
-              backgroundColor: _amber,
+              backgroundColor: QalamDesign.accent,
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
-            child: Text(_isEdit ? 'Save' : 'Save'),
+            child: const Text('Save'),
           ),
           if (!_isEdit) ...[
             const SizedBox(height: 8),
@@ -1027,10 +1114,10 @@ class _QuestionSheetState extends State<_QuestionSheet> {
             const SizedBox(height: 8),
             TextButton.icon(
               onPressed: _delete,
-              icon: const Icon(Icons.delete_outline, color: Colors.red),
-              label: const Text(
+              icon: Icon(Icons.delete_outline, color: QalamDesign.danger),
+              label: Text(
                 'Delete question',
-                style: TextStyle(color: Colors.red),
+                style: TextStyle(color: QalamDesign.danger),
               ),
             ),
           ],
@@ -1116,7 +1203,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
           if (paper != null)
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Edit'),
+              child: const Text('Back'),
             ),
         ],
       ),
@@ -1169,7 +1256,7 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                               child: FilledButton.icon(
                                 onPressed: _save,
                                 style: FilledButton.styleFrom(
-                                  backgroundColor: _amber,
+                                  backgroundColor: QalamDesign.accent,
                                 ),
                                 icon: const Icon(Icons.save_outlined),
                                 label: const Text('Save PDF'),
@@ -1250,12 +1337,14 @@ class _BankSheetState extends State<_BankSheet> {
   PaperQuestionType? _type;
   List<PaperQuestion> _questions = const <PaperQuestion>[];
   List<String> _subjects = const <String>[];
+  List<String> _classes = const <String>[];
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
     _loadSubjects();
+    _loadClasses();
     _load();
   }
 
@@ -1268,6 +1357,11 @@ class _BankSheetState extends State<_BankSheet> {
   Future<void> _loadSubjects() async {
     final subjects = await PaperStore.instance.bankSubjects();
     if (mounted) setState(() => _subjects = subjects);
+  }
+
+  Future<void> _loadClasses() async {
+    final classes = await PaperStore.instance.bankClasses();
+    if (mounted) setState(() => _classes = classes);
   }
 
   Future<void> _load() async {
@@ -1307,9 +1401,10 @@ class _BankSheetState extends State<_BankSheet> {
     await PaperStore.instance.addQuestion(copy);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Added from bank — tap it to edit')),
+      const SnackBar(
+        content: Text('Added from bank — tap it in the builder to edit'),
+      ),
     );
-    Navigator.of(context).pop();
   }
 
   @override
@@ -1356,6 +1451,7 @@ class _BankSheetState extends State<_BankSheet> {
                       },
                     ),
             ),
+            onChanged: (_) => setState(() {}),
             onSubmitted: (_) => _load(),
           ),
         ),
@@ -1379,6 +1475,27 @@ class _BankSheetState extends State<_BankSheet> {
                   ],
                   onChanged: (v) {
                     setState(() => _subject = v);
+                    _load();
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: DropdownButton<String>(
+                  value: _className,
+                  hint: const Text('Class'),
+                  isExpanded: true,
+                  items: [
+                    const DropdownMenuItem<String>(
+                      value: null,
+                      child: Text('All classes'),
+                    ),
+                    ..._classes.map(
+                      (c) => DropdownMenuItem(value: c, child: Text(c)),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    setState(() => _className = v);
                     _load();
                   },
                 ),
@@ -1432,7 +1549,7 @@ class _BankSheetState extends State<_BankSheet> {
                               PaperQuestionType.short => Icons.short_text,
                               PaperQuestionType.long => Icons.notes,
                             },
-                            color: _amber,
+                            color: QalamDesign.accent,
                           ),
                           title: Text(
                             q.text,
@@ -1448,6 +1565,16 @@ class _BankSheetState extends State<_BankSheet> {
                         );
                       },
                     ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: SafeArea(
+            top: false,
+            child: QalamPrimaryButton(
+              label: 'Done',
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ),
         ),
       ],
     );

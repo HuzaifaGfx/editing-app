@@ -8,13 +8,13 @@
 // School name is remembered from the last paper (prefill).
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../paper/paper_models.dart';
 import '../paper/paper_pdf.dart';
 import '../storage/paper_store.dart';
+import 'design_system.dart';
 import 'paper_builder.dart';
-
-const _amber = Color(0xFFF59E0B);
 
 const List<String> _classOptions = <String>[
   '1',
@@ -93,10 +93,13 @@ class _PaperListScreenState extends State<PaperListScreen> {
         .toList();
   }
 
-  Future<void> _openSetup({Paper? paper}) async {
+  Future<void> _openSetup({Paper? paper, String? templateId}) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => PaperSetupScreen(paper: paper),
+        builder: (_) => PaperSetupScreen(
+          paper: paper,
+          templateId: templateId,
+        ),
       ),
     );
     await _reload();
@@ -208,8 +211,16 @@ class _PaperListScreenState extends State<PaperListScreen> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : filtered.isEmpty && _query.isEmpty
-              ? _EmptyPapers(onNew: () => _openSetup())
+          : filtered.isEmpty && _query.isNotEmpty
+              ? _NoSearchResults(
+                  query: _query,
+                  onClear: () => setState(() => _query = ''),
+                )
+              : filtered.isEmpty && _query.isEmpty
+              ? _EmptyPapers(
+                  onNew: () => _openSetup(),
+                  onTemplate: (id) => _openSetup(templateId: id),
+                )
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
                   itemCount: filtered.length,
@@ -228,8 +239,8 @@ class _PaperListScreenState extends State<PaperListScreen> {
                 ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openSetup(),
-        backgroundColor: _amber,
-        foregroundColor: Colors.white,
+        backgroundColor: QalamDesign.accent,
+        foregroundColor: Theme.of(context).colorScheme.onPrimary,
         icon: const Icon(Icons.add),
         label: const Text('New Paper'),
       ),
@@ -289,9 +300,12 @@ class _PaperSearchDelegate extends SearchDelegate<String> {
 }
 
 class _EmptyPapers extends StatelessWidget {
-  const _EmptyPapers({required this.onNew});
+  const _EmptyPapers({required this.onNew, required this.onTemplate});
 
   final VoidCallback onNew;
+
+  /// Opens setup with the tapped template preselected.
+  final ValueChanged<String> onTemplate;
 
   @override
   Widget build(BuildContext context) {
@@ -299,7 +313,7 @@ class _EmptyPapers extends StatelessWidget {
       padding: const EdgeInsets.all(24),
       children: [
         const SizedBox(height: 48),
-        const Icon(Icons.description_outlined, size: 64, color: _amber),
+        const Icon(Icons.description_outlined, size: 64, color: QalamDesign.accent),
         const SizedBox(height: 16),
         const Text(
           'No papers yet — make your first paper',
@@ -312,8 +326,8 @@ class _EmptyPapers extends StatelessWidget {
           'long questions, auto-numbered with marks added up.',
           textAlign: TextAlign.center,
           style: TextStyle(
-            fontSize: 13,
-            color: Theme.of(context).colorScheme.onSurface.withOpacity(0.65),
+            fontSize: 14,
+            color: QalamDesign.muted(context),
           ),
         ),
         const SizedBox(height: 20),
@@ -324,7 +338,7 @@ class _EmptyPapers extends StatelessWidget {
               .map(
                 (t) => ActionChip(
                   label: Text(t.name),
-                  onPressed: onNew,
+                  onPressed: () => onTemplate(t.id),
                 ),
               )
               .toList(),
@@ -332,9 +346,57 @@ class _EmptyPapers extends StatelessWidget {
         const SizedBox(height: 20),
         FilledButton.icon(
           onPressed: onNew,
-          style: FilledButton.styleFrom(backgroundColor: _amber),
+          style: FilledButton.styleFrom(
+            backgroundColor: QalamDesign.accent,
+            foregroundColor: Theme.of(context).colorScheme.onPrimary,
+          ),
           icon: const Icon(Icons.add),
           label: const Text('New Paper'),
+        ),
+      ],
+    );
+  }
+}
+
+class _NoSearchResults extends StatelessWidget {
+  const _NoSearchResults({required this.query, required this.onClear});
+
+  final String query;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        const SizedBox(height: 48),
+        const Icon(Icons.search_off_outlined, size: 64, color: QalamDesign.accent),
+        const SizedBox(height: 16),
+        const Text(
+          'No papers match your search',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Nothing found for "$query". Try a different title, '
+          'subject or class.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 14,
+            color: QalamDesign.muted(context),
+          ),
+        ),
+        const SizedBox(height: 20),
+        Center(
+          child: FilledButton(
+            onPressed: onClear,
+            style: FilledButton.styleFrom(
+              backgroundColor: QalamDesign.accent,
+              foregroundColor: Theme.of(context).colorScheme.onPrimary,
+            ),
+            child: const Text('Clear search'),
+          ),
         ),
       ],
     );
@@ -367,7 +429,7 @@ class _PaperRow extends StatelessWidget {
       child: ListTile(
         onTap: onTap,
         leading: const CircleAvatar(
-          backgroundColor: _amber,
+          backgroundColor: QalamDesign.accent,
           foregroundColor: Colors.white,
           child: Icon(Icons.description_outlined),
         ),
@@ -427,6 +489,11 @@ class PaperSetupScreen extends StatefulWidget {
 }
 
 class _PaperSetupScreenState extends State<PaperSetupScreen> {
+  final _scrollController = ScrollController();
+  final _schoolKey = GlobalKey();
+  final _titleKey = GlobalKey();
+  final _classKey = GlobalKey();
+  final _subjectKey = GlobalKey();
   final _schoolController = TextEditingController();
   final _titleController = TextEditingController();
   final _classCustomController = TextEditingController();
@@ -490,6 +557,7 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _schoolController.dispose();
     _titleController.dispose();
     _classCustomController.dispose();
@@ -524,8 +592,42 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
         _subjectError == null;
   }
 
+  void _scrollToFirstError() {
+    final key = _schoolError != null
+        ? _schoolKey
+        : _titleError != null
+            ? _titleKey
+            : _classError != null
+                ? _classKey
+                : _subjectError != null
+                    ? _subjectKey
+                    : null;
+    final fieldContext = key?.currentContext;
+    if (fieldContext == null) return;
+    Scrollable.ensureVisible(
+      fieldContext,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOut,
+      alignment: 0.1,
+    );
+  }
+
   Future<void> _save() async {
-    if (!_validate() || _saving) return;
+    if (_saving) return;
+    if (!_validate()) {
+      // Invalid input used to fail silently: the error sat on a field
+      // scrolled off the top while Continue sits at the bottom. Scroll
+      // to the first invalid field and say so, so Continue always
+      // gives visible feedback.
+      _scrollToFirstError();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please fill in the required fields'),
+        ),
+      );
+      return;
+    }
     setState(() => _saving = true);
     final target = int.tryParse(_targetController.text.trim());
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -598,11 +700,18 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
         title: Text(_isEdit ? 'Paper Settings' : 'New Paper'),
       ),
       body: ListView(
+        controller: _scrollController,
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
           TextField(
+            key: _schoolKey,
             controller: _schoolController,
             textCapitalization: TextCapitalization.words,
+            onChanged: (_) {
+              if (_schoolError != null) {
+                setState(() => _schoolError = null);
+              }
+            },
             decoration: InputDecoration(
               labelText: 'School Name *',
               hintText: 'e.g. Government High School, Lahore',
@@ -612,8 +721,14 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
           ),
           const SizedBox(height: 12),
           TextField(
+            key: _titleKey,
             controller: _titleController,
             textCapitalization: TextCapitalization.words,
+            onChanged: (_) {
+              if (_titleError != null) {
+                setState(() => _titleError = null);
+              }
+            },
             decoration: InputDecoration(
               labelText: 'Exam Title *',
               hintText: 'e.g. Monthly Test — Physics',
@@ -623,6 +738,7 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
+            key: _classKey,
             value: _classValue,
             decoration: InputDecoration(
               labelText: 'Class *',
@@ -634,12 +750,20 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
                   (c) => DropdownMenuItem(value: c, child: Text('Class $c')),
                 )
                 .toList(),
-            onChanged: (v) => setState(() => _classValue = v),
+            onChanged: (v) => setState(() {
+              _classValue = v;
+              _classError = null;
+            }),
           ),
           if (_classValue == 'Custom') ...[
             const SizedBox(height: 12),
             TextField(
               controller: _classCustomController,
+              onChanged: (_) {
+                if (_classError != null) {
+                  setState(() => _classError = null);
+                }
+              },
               decoration: const InputDecoration(
                 labelText: 'Custom class',
                 hintText: 'e.g. 10th A',
@@ -649,6 +773,7 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
           ],
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
+            key: _subjectKey,
             value: _subjectValue,
             decoration: InputDecoration(
               labelText: 'Subject *',
@@ -658,12 +783,20 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
             items: _subjectOptions
                 .map((s) => DropdownMenuItem(value: s, child: Text(s)))
                 .toList(),
-            onChanged: (v) => setState(() => _subjectValue = v),
+            onChanged: (v) => setState(() {
+              _subjectValue = v;
+              _subjectError = null;
+            }),
           ),
           if (_subjectValue == 'Custom') ...[
             const SizedBox(height: 12),
             TextField(
               controller: _subjectCustomController,
+              onChanged: (_) {
+                if (_subjectError != null) {
+                  setState(() => _subjectError = null);
+                }
+              },
               decoration: const InputDecoration(
                 labelText: 'Custom subject',
                 border: OutlineInputBorder(),
@@ -691,6 +824,7 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
                 child: TextField(
                   controller: _targetController,
                   keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                   decoration: const InputDecoration(
                     labelText: 'Total Marks (target)',
                     hintText: 'e.g. 50',
@@ -772,18 +906,21 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
             ),
           ),
           if (_isEdit)
-            const Padding(
-              padding: EdgeInsets.only(top: 4),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
               child: Text(
                 'Template cannot be changed after a paper is created.',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: QalamDesign.muted(context),
+                ),
               ),
             ),
           const SizedBox(height: 16),
           FilledButton(
             onPressed: _saving ? null : _save,
             style: FilledButton.styleFrom(
-              backgroundColor: _amber,
+              backgroundColor: QalamDesign.accent,
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
             child: Text(
@@ -801,10 +938,13 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
             child: const Text('Cancel'),
           ),
           const SizedBox(height: 8),
-          const Center(
+          Center(
             child: Text(
               'Saved only on this phone.',
-              style: TextStyle(fontSize: 11, color: Colors.grey),
+              style: TextStyle(
+                fontSize: 12,
+                color: QalamDesign.muted(context),
+              ),
             ),
           ),
         ],

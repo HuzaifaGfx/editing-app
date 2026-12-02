@@ -20,6 +20,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
+
 const Color _amber = Color(0xFFF59E0B);
 
 /// One style preset: a heading font family plus a palette. [accent] is the
@@ -228,12 +230,12 @@ class StylesPanel extends StatelessWidget {
           },
         ),
         const SizedBox(height: 8),
-        const Text(
+        Text(
           'One tap sets the font + palette on every text layer at once.',
           style: TextStyle(
             fontFamily: 'PlusJakartaSans',
             fontSize: 11,
-            color: Colors.black54,
+            color: QalamDesign.muted(context),
           ),
         ),
       ],

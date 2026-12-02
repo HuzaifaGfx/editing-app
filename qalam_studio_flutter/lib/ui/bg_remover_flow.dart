@@ -28,12 +28,11 @@
 /// "Save to My stickers" follows the mockup ("auto-cutout (ML Kit) →
 /// Save to My stickers"); the caller owns the actual sticker save.
 ///
-/// Background finish seam: another track delivers
-/// `lib/ui/bg_finish.dart`. It may not exist yet, so the finish entry
-/// point is an optional [backgroundFinishBuilder]: when provided, tapping
-/// "Background finish" pushes the widget it builds for the cut-out
-/// bytes; when null, the flow shows an honest note instead of a dead
-/// button.
+/// Background finish seam: `lib/ui/bg_finish.dart` provides the
+/// edit-background screen. The finish entry point is an optional
+/// [backgroundFinishBuilder]: when provided, tapping "Background
+/// finish" pushes the screen it builds for the cut-out bytes; when
+/// null, the entry point is hidden.
 
 import 'dart:typed_data';
 
@@ -90,9 +89,8 @@ class BgRemoverFlow extends StatefulWidget {
   /// Called when the user taps "Retry" (error state or result state).
   final VoidCallback onRetry;
 
-  /// Optional builder for the background-finish screen (seam for
-  /// `lib/ui/bg_finish.dart`, delivered by another track). Null hides
-  /// the entry point and shows an honest "coming" note instead.
+  /// Optional builder for the background-finish screen
+  /// (`lib/ui/bg_finish.dart`). Null hides the entry point.
   final BgFinishBuilder? backgroundFinishBuilder;
 
   @override
@@ -167,7 +165,7 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
               Text(
                 'On-device · ML Kit · Works on people and portraits',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: _subColor),
+                style: TextStyle(fontSize: 14, color: _subColor),
               ),
             ],
           ),
@@ -183,7 +181,7 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
           ),
           child: const Text(
             'Cancel',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
           ),
         ),
       ],
@@ -226,14 +224,14 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
                 widget.errorMessage ??
                     'Something went wrong while removing the background.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: _subColor, height: 1.5),
+                style: TextStyle(fontSize: 14, color: _subColor, height: 1.5),
               ),
               const SizedBox(height: 6),
               Text(
                 'Remove BG works on people and portraits. For logos and '
                 'signatures, try Remove White BG.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: _subColor, height: 1.5),
+                style: TextStyle(fontSize: 14, color: _subColor, height: 1.5),
               ),
             ],
           ),
@@ -244,6 +242,7 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
           child: FilledButton(
             onPressed: widget.onRetry,
             style: FilledButton.styleFrom(
+              minimumSize: const Size(double.infinity, 48),
               padding: const EdgeInsets.symmetric(vertical: 13),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
@@ -251,7 +250,7 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
             ),
             child: const Text(
               'Retry',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
             ),
           ),
         ),
@@ -260,7 +259,7 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
           onPressed: widget.onCancel,
           child: const Text(
             'Cancel',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
           ),
         ),
       ],
@@ -343,7 +342,7 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
             Expanded(
               child: Text(
                 'Background removed — free, on your device.',
-                style: TextStyle(fontSize: 13, color: _subColor),
+                style: TextStyle(fontSize: 14, color: _subColor),
               ),
             ),
             TextButton(
@@ -355,7 +354,7 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
               child: Text(
                 _showOriginal ? 'Show cut-out' : 'Show original',
                 style: const TextStyle(
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -377,9 +376,10 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
               icon: const Icon(Icons.wallpaper_rounded, size: 18),
               label: const Text(
                 'Background finish',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
               ),
               style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 48),
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
@@ -388,37 +388,14 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
             ),
           )
         else
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: _cardBg,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: _borderColor),
-            ),
-            child: Row(
-              children: <Widget>[
-                Icon(Icons.info_outline_rounded, size: 18, color: _amber),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Background finish arrives with the 3 Dec build. '
-                    'Your cut-out below is ready to use.',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: _subColor,
-                      height: 1.4,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          const SizedBox.shrink(),
         const SizedBox(height: 12),
         SizedBox(
           width: double.infinity,
           child: FilledButton(
             onPressed: () => widget.onUse(resultBytes),
             style: FilledButton.styleFrom(
+              minimumSize: const Size(double.infinity, 48),
               padding: const EdgeInsets.symmetric(vertical: 13),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
@@ -426,7 +403,7 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
             ),
             child: const Text(
               'Use this photo',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
             ),
           ),
         ),
@@ -438,7 +415,7 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
             icon: const Icon(Icons.celebration_outlined, size: 18),
             label: const Text(
               'Save to My stickers',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
             ),
             style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -456,14 +433,14 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
               onPressed: widget.onRetry,
               child: const Text(
                 'Retry',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
               ),
             ),
             TextButton(
               onPressed: widget.onCancel,
               child: const Text(
                 'Cancel',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
               ),
             ),
           ],
@@ -482,7 +459,7 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
       child: Text(
         label,
         style: const TextStyle(
-          fontSize: 11,
+          fontSize: 12,
           fontWeight: FontWeight.w700,
           color: Colors.white,
         ),

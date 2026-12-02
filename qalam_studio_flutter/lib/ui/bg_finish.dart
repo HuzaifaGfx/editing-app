@@ -1,8 +1,9 @@
-/// Background finish strip (mockup fix #4, screen ㉖).
+/// Edit background screen.
 ///
-/// Shown right after the BG remover finishes. Row 1: background choices
-/// (Transparent / White / Amber tint / Gradient / Photo). Row 2: shadow
-/// presets (None / Soft / Floor / Floating) plus an Intensity slider.
+/// Shown right after the BG remover finishes. The teacher previews the
+/// cut-out on a chosen background (Transparent / White / Amber tint /
+/// Gradient / Photo), picks a shadow preset (None / Soft / Floor /
+/// Floating) and an intensity, then taps Done.
 ///
 /// This widget is selection state + callbacks only. The actual compositing
 /// uses the existing export/canvas pipeline: the coordinator takes the
@@ -12,10 +13,11 @@
 ///
 /// Wiring (coordinator):
 /// ```dart
-/// BackgroundFinishStrip(
-///   cutoutBytes: result.pngBytes, // from removeBackgroundOffline
-///   onFinishChanged: (choice) => _bgFinish = choice, // apply at export
-/// )
+/// backgroundFinishBuilder: (ctx, cutoutBytes) => BackgroundFinishStrip(
+///   cutoutBytes: cutoutBytes,
+///   initialFinish: _bgFinish,
+///   onFinishChanged: (finish) => _bgFinish = finish,
+/// ),
 /// ```
 library;
 
@@ -23,7 +25,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-const Color _amber = Color(0xFFF59E0B);
+import 'design_system.dart';
 
 enum BackgroundChoice { transparent, white, amberTint, gradient, photo }
 
@@ -41,19 +43,6 @@ String _backgroundLabel(BackgroundChoice choice) {
       return 'Gradient';
     case BackgroundChoice.photo:
       return 'Photo';
-  }
-}
-
-String _shadowLabel(ShadowPreset preset) {
-  switch (preset) {
-    case ShadowPreset.none:
-      return 'None';
-    case ShadowPreset.soft:
-      return 'Soft';
-    case ShadowPreset.floor:
-      return 'Floor';
-    case ShadowPreset.floating:
-      return 'Floating';
   }
 }
 
@@ -116,7 +105,7 @@ class BackgroundFinishStrip extends StatefulWidget {
   });
 
   /// Transparent PNG bytes from `removeBackgroundOffline`; null shows a
-  /// placeholder cutout circle.
+  /// placeholder cutout.
   final Uint8List? cutoutBytes;
 
   final BackgroundFinish initialFinish;
@@ -175,233 +164,165 @@ class _BackgroundFinishStripState extends State<BackgroundFinishStrip> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        AspectRatio(
-          aspectRatio: 16 / 10,
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.black12),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                _backgroundSwatch(_finish.background),
-                Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+    final colorScheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Edit background'),
+      ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(QalamDesign.space16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AspectRatio(
+                aspectRatio: 16 / 10,
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(
+                      QalamDesign.radiusXLarge,
+                    ),
+                    border: Border.all(
+                      color: colorScheme.outlineVariant,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Stack(
+                    fit: StackFit.expand,
                     children: [
-                      Container(
-                        width: 74,
-                        height: 74,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          boxShadow: _finish.shadow == ShadowPreset.none
-                              ? null
-                              : [
-                                  BoxShadow(
-                                    color: Colors.black.withOpacity(
-                                      0.35 * (_finish.intensity / 100),
-                                    ),
-                                    blurRadius:
-                                        _finish.shadow == ShadowPreset.soft
-                                            ? 18
-                                            : 10,
-                                    offset: Offset(
-                                      0,
-                                      _finish.shadow == ShadowPreset.floating
-                                          ? 14
-                                          : 6,
-                                    ),
-                                  ),
-                                ],
+                      _backgroundSwatch(_finish.background),
+                      Padding(
+                        padding: const EdgeInsets.all(
+                          QalamDesign.space16,
                         ),
-                        clipBehavior: Clip.antiAlias,
                         child: widget.cutoutBytes == null
-                            ? Container(
-                                decoration: const BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: [
-                                      Color(0xFFF59E0B),
-                                      Color(0xFFB45309),
-                                    ],
+                              ? Container(
+                                  decoration: const BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [
+                                        Color(0xFFF59E0B),
+                                        Color(0xFFB45309),
+                                      ],
+                                    ),
                                   ),
+                                  child: const Icon(
+                                    Icons.person,
+                                    size: 36,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : Image.memory(
+                                  widget.cutoutBytes!,
+                                  fit: BoxFit.contain,
+                                  cacheWidth: 600,
+                                  cacheHeight: 600,
                                 ),
-                                child: const Icon(
-                                  Icons.person,
-                                  size: 36,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : Image.memory(
-                                widget.cutoutBytes!,
-                                fit: BoxFit.cover,
-                                cacheWidth: 600,
-                                cacheHeight: 600,
-                              ),
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Cutout — ready to finish',
-                        style: TextStyle(
-                          fontFamily: 'PlusJakartaSans',
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.black54,
                         ),
-                      ),
                     ],
                   ),
                 ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            const Text(
-              'Background',
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
               ),
-            ),
-            const SizedBox(width: 8),
-            const Text(
-              'appears right after BG Remover',
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF92400E),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final choice in BackgroundChoice.values)
-              GestureDetector(
-                onTap: () => _update(
-                  _finish.copyWith(background: choice),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 52,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: _finish.background == choice
-                              ? _amber
-                              : Colors.black12,
-                          width: _finish.background == choice ? 2.5 : 1,
-                        ),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: _backgroundSwatch(choice),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _backgroundLabel(choice),
-                      style: TextStyle(
-                        fontFamily: 'PlusJakartaSans',
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        color: _finish.background == choice
-                            ? const Color(0xFF92400E)
-                            : Colors.black54,
-                      ),
-                    ),
-                  ],
+              const SizedBox(height: QalamDesign.space12),
+              Center(
+                child: Text(
+                  'Cutout — ready to finish',
+                  style: TextStyle(
+                    fontFamily: 'PlusJakartaSans',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: QalamDesign.muted(context),
+                  ),
                 ),
               ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            const Text(
-              'Shadow:',
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            for (final preset in ShadowPreset.values)
-              ChoiceChip(
-                label: Text(_shadowLabel(preset)),
-                selected: _finish.shadow == preset,
-                onSelected: (_) => _update(
-                  _finish.copyWith(shadow: preset),
-                ),
-                selectedColor: _amber.withOpacity(0.18),
-                labelStyle: TextStyle(
-                  fontFamily: 'PlusJakartaSans',
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color:
-                      _finish.shadow == preset ? const Color(0xFF92400E) : null,
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            const SizedBox(
-              width: 64,
-              child: Text(
-                'Intensity',
+              const SizedBox(height: QalamDesign.space16),
+              const Text(
+                'Background',
                 style: TextStyle(
                   fontFamily: 'PlusJakartaSans',
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
-            ),
-            Expanded(
-              child: Slider(
-                value: _finish.intensity,
-                min: 0,
-                max: 100,
-                activeColor: _amber,
-                onChanged: (value) => _update(
-                  _finish.copyWith(intensity: value),
-                ),
+              const SizedBox(height: QalamDesign.space8),
+              Wrap(
+                spacing: QalamDesign.space8,
+                runSpacing: QalamDesign.space8,
+                children: [
+                  // Only finishes the export pipeline actually applies.
+                  // Gradient / Photo are hidden until compositing lands:
+                  // offering them would promise a background the saved
+                  // photo never gets.
+                  for (final choice in BackgroundChoice.values.where(
+                    (c) =>
+                        c != BackgroundChoice.gradient &&
+                        c != BackgroundChoice.photo,
+                  ))
+                    GestureDetector(
+                      onTap: () => _update(
+                        _finish.copyWith(background: choice),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 80,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(
+                                QalamDesign.radiusMedium,
+                              ),
+                              border: Border.all(
+                                color: _finish.background == choice
+                                    ? QalamDesign.accent
+                                    : colorScheme.outlineVariant,
+                                width: _finish.background == choice
+                                    ? 2.5
+                                    : 1,
+                              ),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: _backgroundSwatch(choice),
+                          ),
+                          const SizedBox(height: QalamDesign.space4),
+                          SizedBox(
+                            width: 80,
+                            child: Text(
+                              _backgroundLabel(choice),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontFamily: 'PlusJakartaSans',
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: _finish.background == choice
+                                    ? QalamDesign.accentText(context)
+                                    : QalamDesign.muted(context),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
               ),
-            ),
-            SizedBox(
-              width: 40,
-              child: Text(
-                '${_finish.intensity.round()}%',
-                textAlign: TextAlign.right,
-                style: const TextStyle(
-                  fontFamily: 'PlusJakartaSans',
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
+              // Shadow + Intensity are hidden, not wired: the export
+              // pipeline never reads them, so the controls would promise
+              // an effect the saved photo never gets. BackgroundFinish
+              // keeps the fields (soft / 55 defaults) for when shadow
+              // compositing lands.
+              const SizedBox(height: QalamDesign.space16),
+              QalamPrimaryButton(
+                label: 'Done',
+                onPressed: () => Navigator.of(context).pop(),
               ),
-            ),
-          ],
+              const SizedBox(height: QalamDesign.space8),
+            ],
+          ),
         ),
-      ],
+      ),
     );
   }
 }
