@@ -7,19 +7,26 @@
 ///
 /// Wiring — this screen owns NO storage and changes NO defaults itself.
 /// Every row reports through a callback and the coordinator owns the effect:
-/// * Appearance — [themeMode] / [trueBlack] come from the app-level
-///   `appThemeMode` / `appTrueBlackMode` ValueNotifiers in `main.dart`.
-///   The coordinator applies a change exactly the way
-///   `_buildModernThemeToggle` in `studio_screen.dart` does:
-///   `appThemeMode.value = mode; unawaited(saveAppThemeMode(mode));`
-///   and for true black
+/// * Appearance — [themeMode] / [trueBlack] are the app-level
+///   `appThemeMode` / `appTrueBlackMode` ValueNotifiers from `main.dart`,
+///   passed in as listenables (not snapshots) so the rows rebuild live
+///   and the toggles animate when the value changes. The coordinator
+///   applies a change exactly the way `_buildModernThemeToggle` in
+///   `studio_screen.dart` does: `appThemeMode.value = mode;
+///   unawaited(saveAppThemeMode(mode));` and for true black
 ///   `appTrueBlackMode.value = next; unawaited(saveAppTrueBlackMode(next));`
 ///   (turning true black on while Light is active also switches the theme
 ///   to Dark — true black only has an effect in dark mode).
+///   Before 2 Dec 2026 this screen took plain snapshot values captured
+///   when the route was pushed, so a tap changed the setting globally
+///   but the Switch thumb / segmented pill in this screen never moved —
+///   the toggle looked dead. That is fixed by the listenables below.
 ///   Margin guides ([marginGuides] / [onMarginGuidesChanged]) live here
 ///   too — moved from the More sheet on 28 Nov 2026, where normal users
 ///   never toggled them. The row is hidden when [onMarginGuidesChanged]
 ///   is null; the coordinator wires it to the studio's `_showGuides`.
+///   Margin guides and the export defaults have no app-level notifier,
+///   so this screen mirrors them in local state and animates from that.
 /// * Export — there is NO persisted export-defaults store in the app today:
 ///   the export sheet in `studio_screen.dart` starts from PNG / JPG
 ///   quality 85 on every open, and `_executeExport` takes
@@ -36,7 +43,11 @@
 /// * About — version comes from `pubspec.yaml` (1.0.29+30 at the time of
 ///   writing); [onRateTap] / [onShareTap] are coordinator actions.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import 'design_system.dart';
+import 'motion.dart';
 
 /// Image format used for JPG/PNG exports.
 ///
@@ -109,11 +120,14 @@ class SettingsScreen extends StatefulWidget {
     this.onHelpTap,
   });
 
-  /// Current theme mode (Light / Dark / System), from `appThemeMode`.
-  final ThemeMode themeMode;
+  /// Live theme mode (Light / Dark / System), from the app-level
+  /// `appThemeMode` notifier. A listenable, not a snapshot — the rows
+  /// below rebuild (and animate) whenever the value changes.
+  final ValueListenable<ThemeMode> themeMode;
 
-  /// Current true-black state, from `appTrueBlackMode`.
-  final bool trueBlack;
+  /// Live true-black state, from the app-level `appTrueBlackMode`
+  /// notifier. Same live pattern as [themeMode].
+  final ValueListenable<bool> trueBlack;
 
   /// Called when the user picks a theme mode.
   final ValueChanged<ThemeMode> onThemeChanged;
@@ -170,25 +184,39 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   late double _quality;
 
+  /// Local mirror of [SettingsScreen.marginGuides] — the coordinator
+  /// only passes a snapshot, so the toggle animates from this state
+  /// and reports through [SettingsScreen.onMarginGuidesChanged].
+  late bool _marginGuides;
+
+  /// Local mirror of [SettingsScreen.exportDefaults] — same snapshot
+  /// reason as [_marginGuides]; the format pill animates from this.
+  late ExportDefaults _exportDefaults;
+
   @override
   void initState() {
     super.initState();
     _quality = widget.exportDefaults.jpgQuality.toDouble();
+    _marginGuides = widget.marginGuides;
+    _exportDefaults = widget.exportDefaults;
   }
 
   @override
   void didUpdateWidget(covariant SettingsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.exportDefaults.jpgQuality !=
-        oldWidget.exportDefaults.jpgQuality) {
+    if (widget.exportDefaults != oldWidget.exportDefaults) {
+      _exportDefaults = widget.exportDefaults;
       _quality = widget.exportDefaults.jpgQuality.toDouble();
+    }
+    if (widget.marginGuides != oldWidget.marginGuides) {
+      _marginGuides = widget.marginGuides;
     }
   }
 
   bool get _isDark => Theme.of(context).brightness == Brightness.dark;
 
   Color get _amber =>
-      _isDark ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B);
+      _isDark ? QalamDesign.accentDark : QalamDesign.accent;
 
   Color get _cardBg => _isDark ? const Color(0xFF1E222B) : Colors.white;
 
@@ -219,7 +247,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _onQualityChangeEnd(double value) {
     widget.onExportDefaultsChanged(
-      widget.exportDefaults.copyWith(jpgQuality: value.round()),
+      _exportDefaults.copyWith(jpgQuality: value.round()),
     );
   }
 
@@ -238,35 +266,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _sectionLabel('Appearance'),
           _card(
             <Widget>[
-              _segmentedRow(
-                <_SegmentOption<ThemeMode>>[
-                  _SegmentOption<ThemeMode>(
-                    value: ThemeMode.light,
-                    icon: Icons.light_mode_rounded,
-                    label: 'Light',
-                  ),
-                  _SegmentOption<ThemeMode>(
-                    value: ThemeMode.dark,
-                    icon: Icons.dark_mode_rounded,
-                    label: 'Dark',
-                  ),
-                  _SegmentOption<ThemeMode>(
-                    value: ThemeMode.system,
-                    icon: Icons.settings_brightness_rounded,
-                    label: 'System',
-                  ),
-                ],
-                selected: widget.themeMode,
-                onSelected: widget.onThemeChanged,
+              // Live listenable: the pill rebuilds (and animates) when
+              // the theme changes, instead of showing the value that
+              // was current when this route was pushed.
+              ValueListenableBuilder<ThemeMode>(
+                valueListenable: widget.themeMode,
+                builder: (context, mode, _) => _segmentedRow(
+                  <_SegmentOption<ThemeMode>>[
+                    _SegmentOption<ThemeMode>(
+                      value: ThemeMode.light,
+                      icon: Icons.light_mode_rounded,
+                      label: 'Light',
+                    ),
+                    _SegmentOption<ThemeMode>(
+                      value: ThemeMode.dark,
+                      icon: Icons.dark_mode_rounded,
+                      label: 'Dark',
+                    ),
+                    _SegmentOption<ThemeMode>(
+                      value: ThemeMode.system,
+                      icon: Icons.settings_brightness_rounded,
+                      label: 'System',
+                    ),
+                  ],
+                  selected: mode,
+                  onSelected: widget.onThemeChanged,
+                ),
               ),
               const SizedBox(height: 4),
-              _switchRow(
-                icon: Icons.contrast,
-                title: 'True black',
-                subtitle: 'Pure black dark theme. '
-                    'Turning it on switches Light to Dark.',
-                value: widget.trueBlack,
-                onChanged: widget.onTrueBlackChanged,
+              // Live listenable: the Switch thumb slides because the
+              // same Switch element receives the new value.
+              ValueListenableBuilder<bool>(
+                valueListenable: widget.trueBlack,
+                builder: (context, trueBlack, _) => _switchRow(
+                  icon: Icons.contrast,
+                  title: 'True black',
+                  subtitle: 'Pure black dark theme. '
+                      'Turning it on switches Light to Dark.',
+                  value: trueBlack,
+                  onChanged: widget.onTrueBlackChanged,
+                ),
               ),
               if (widget.onMarginGuidesChanged != null) ...[
                 const SizedBox(height: 4),
@@ -274,8 +313,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   icon: Icons.crop_free_rounded,
                   title: 'Margin guides',
                   subtitle: 'Show the safe-margin frame on the canvas.',
-                  value: widget.marginGuides,
-                  onChanged: widget.onMarginGuidesChanged!,
+                  value: _marginGuides,
+                  onChanged: (v) {
+                    setState(() => _marginGuides = v);
+                    widget.onMarginGuidesChanged!(v);
+                  },
                 ),
               ],
             ],
@@ -297,11 +339,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     label: 'PNG',
                   ),
                 ],
-                selected: widget.exportDefaults.format,
+                selected: _exportDefaults.format,
                 onSelected: (format) {
-                  widget.onExportDefaultsChanged(
-                    widget.exportDefaults.copyWith(format: format),
-                  );
+                  setState(() {
+                    _exportDefaults =
+                        _exportDefaults.copyWith(format: format);
+                  });
+                  widget.onExportDefaultsChanged(_exportDefaults);
                 },
               ),
               const SizedBox(height: 12),
@@ -333,16 +377,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 divisions: 10,
                 label: '${_quality.round()}%',
                 activeColor: _amber,
-                onChanged:
-                    widget.exportDefaults.format == QalamixExportFormat.jpg
-                        ? _onQualityChanged
-                        : null,
+                onChanged: _exportDefaults.format == QalamixExportFormat.jpg
+                    ? _onQualityChanged
+                    : null,
                 onChangeEnd:
-                    widget.exportDefaults.format == QalamixExportFormat.jpg
+                    _exportDefaults.format == QalamixExportFormat.jpg
                         ? _onQualityChangeEnd
                         : null,
               ),
-              if (widget.exportDefaults.format != QalamixExportFormat.jpg)
+              if (_exportDefaults.format != QalamixExportFormat.jpg)
                 Text(
                   'Quality applies to JPG exports only.',
                   style: TextStyle(fontSize: 13, color: _subColor),
@@ -501,7 +544,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ? null
                     : () => onSelected(option.value),
                 borderRadius: BorderRadius.circular(16),
-                child: Container(
+                // Animated pill: the amber background fades/slides in
+                // over QalamixSpring.standard instead of snapping.
+                // (The 15px icon colour still snaps; the pill and the
+                // label are what the eye tracks.)
+                child: AnimatedContainer(
+                  duration: QalamixSpring.standard,
+                  curve: QalamixSpring.springSnappy,
                   padding: const EdgeInsets.symmetric(vertical: 9),
                   decoration: BoxDecoration(
                     color:
@@ -515,19 +564,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         option.icon,
                         size: 15,
                         color: option.value == selected
-                            ? const Color(0xFF1C1917)
+                            ? QalamDesign.ink
                             : _subColor,
                       ),
                       const SizedBox(width: 5),
-                      Text(
-                        option.label,
+                      AnimatedDefaultTextStyle(
+                        duration: QalamixSpring.standard,
+                        curve: QalamixSpring.springSnappy,
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
                           color: option.value == selected
-                              ? const Color(0xFF1C1917)
+                              ? QalamDesign.ink
                               : _subColor,
                         ),
+                        child: Text(option.label),
                       ),
                     ],
                   ),

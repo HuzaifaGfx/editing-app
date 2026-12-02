@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'motion.dart';
+
 const _amber = Color(0xFFF59E0B);
 
 /// Docs Tools hub — the More tab (mockup screen ⑨): "More" header, app
@@ -12,15 +14,17 @@ const _amber = Color(0xFFF59E0B);
 /// and SettingsScreen already exist, they just need to be opened.
 ///
 /// Quick Fill is deliberately NOT here — it lives ONLY inside the
-/// Studio now (29 Nov 2026, Huzaifa). "My Scans" opens the scanner
-/// view: the document scanner + the scans of this session
-/// (`_scannedPages` in `studio_screen.dart`).
+/// Studio now (29 Nov 2026, Huzaifa). The "Scanner" card opens the
+/// scans view: the document scanner + the scans of this session
+/// (`_scannedPages` in `studio_screen.dart`). There is no separate
+/// "My Scans" card — it was removed on 2 Dec 2026 because it
+/// duplicated the Scanner entry; the saved-scans list lives in the
+/// scans view, which the Scanner card opens.
 class QalamixDocsToolsScreen extends StatelessWidget {
   const QalamixDocsToolsScreen({
     super.key,
     required this.onScanner,
     required this.onSignSeal,
-    required this.onDocuments,
     required this.onPaperMaker,
     required this.onProTap,
     required this.onSettings,
@@ -33,7 +37,6 @@ class QalamixDocsToolsScreen extends StatelessWidget {
 
   final VoidCallback onScanner;
   final VoidCallback onSignSeal;
-  final VoidCallback onDocuments;
 
   /// Opens Paper Maker (My Papers) — exam papers, BISE-style.
   final VoidCallback onPaperMaker;
@@ -177,7 +180,7 @@ class QalamixDocsToolsScreen extends StatelessWidget {
               _DocsToolCard(
                 icon: Icons.document_scanner_outlined,
                 title: 'Scanner',
-                description: 'Scan documents into a PDF',
+                description: 'Scan documents & see your scans',
                 onTap: onScanner,
               ),
               _DocsToolCard(
@@ -185,12 +188,6 @@ class QalamixDocsToolsScreen extends StatelessWidget {
                 title: 'Sign & Seal',
                 description: 'Add a signature and stamp',
                 onTap: onSignSeal,
-              ),
-              _DocsToolCard(
-                icon: Icons.description_outlined,
-                title: 'My Scans',
-                description: 'Your scanned documents',
-                onTap: onDocuments,
               ),
               _DocsToolCard(
                 icon: Icons.quiz_outlined,
@@ -297,7 +294,12 @@ class QalamixDocsToolsScreen extends StatelessWidget {
                                 }
                               },
                               borderRadius: BorderRadius.circular(999),
-                              child: Container(
+                              // Animated pill (2 Dec 2026): the amber
+                              // background and label colour tween over
+                              // QalamixSpring.standard instead of snapping.
+                              child: AnimatedContainer(
+                                duration: QalamixSpring.standard,
+                                curve: QalamixSpring.springSnappy,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 10,
                                   vertical: 5,
@@ -308,8 +310,9 @@ class QalamixDocsToolsScreen extends StatelessWidget {
                                       : Colors.transparent,
                                   borderRadius: BorderRadius.circular(999),
                                 ),
-                                child: Text(
-                                  entry.$2,
+                                child: AnimatedDefaultTextStyle(
+                                  duration: QalamixSpring.standard,
+                                  curve: QalamixSpring.springSnappy,
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w700,
@@ -317,6 +320,7 @@ class QalamixDocsToolsScreen extends StatelessWidget {
                                         ? const Color(0xFF1C1917)
                                         : colorScheme.onSurfaceVariant,
                                   ),
+                                  child: Text(entry.$2),
                                 ),
                               ),
                             ),

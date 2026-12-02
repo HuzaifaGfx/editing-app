@@ -18,12 +18,6 @@ dependencies:
   # compileSdk 34 (CI Flutter 3.22.3): 0.10.0+ needs compileSdk 35 and
   # 1.0.x needs compileSdk 36 + Flutter >=3.44. Caret ^0.9.0 stays <0.10.0.
   google_mlkit_selfie_segmentation: ^0.9.0
-  # Text recognition 0.14.0 is the NEWEST line that shares
-  # google_mlkit_commons ^0.9.0 with selfie segmentation 0.9.0:
-  # 0.15.0 needs commons ^0.11.0 (unresolvable here) and 0.15.1+
-  # needs Dart >=3.8 / Flutter >=3.32. Bundled Latin model: offline,
-  # no first-use download, ~4 MB per ABI.
-  google_mlkit_text_recognition: ^0.14.0
   image: ^4.2.0
   pdf: ^3.11.1
   printing: ^5.13.1

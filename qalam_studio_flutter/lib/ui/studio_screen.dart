@@ -46,7 +46,6 @@ import 'selective_edits.dart';
 import 'motion.dart';
 import 'new_project_sheet.dart';
 import 'onboarding_screen.dart';
-import 'ocr_screen.dart';
 import 'paper_screens.dart';
 import 'paywall_screen.dart';
 import 'pdf_import.dart';
@@ -4025,8 +4024,12 @@ class _StudioScreenState extends State<StudioScreen>
     await Navigator.of(context).push(
       QalamixPageRoute(
         page: SettingsScreen(
-          themeMode: appThemeMode.value,
-          trueBlack: appTrueBlackMode.value,
+          // Live listenables (2 Dec 2026): SettingsScreen rebuilds and
+          // animates from these. Snapshot values (`.value` at push time)
+          // left the toggles dead — a tap changed the setting globally
+          // but the Switch thumb / segmented pill never moved.
+          themeMode: appThemeMode,
+          trueBlack: appTrueBlackMode,
           onThemeChanged: (mode) {
             appThemeMode.value = mode;
             unawaited(saveAppThemeMode(mode));
@@ -9193,7 +9196,6 @@ class _StudioScreenState extends State<StudioScreen>
         _docsTool = null;
       }),
       onOpenPaperMaker: _openPaperMaker,
-      onOpenOcr: _openOcrScreen,
       // Phase 2 integration (W3 job entries): start a job directly
       // instead of opening the empty studio — Shop photo runs the BG
       // remover, Eid post opens the template, Status opens a blank 9:16.
@@ -9233,18 +9235,6 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
-  /// Image to Text (OCR): ML Kit on-device text recognition. Reached
-  /// from the Home "Image to Text" tile.
-  void _openOcrScreen() {
-    unawaited(
-      Navigator.of(context).push(
-        QalamixPageRoute<void>(
-          page: const OcrScreen(),
-        ),
-      ),
-    );
-  }
-
   /// Paper Maker (research plan §8): opens My Papers. Reached from the
   /// Docs hub card, the Home card, and the Create chooser.
   void _openPaperMaker() {
@@ -9264,9 +9254,13 @@ class _StudioScreenState extends State<StudioScreen>
     if (_docsTool == 'sign') return _buildSignatureView();
     if (_docsTool == 'docs') return _buildScansView();
     return QalamixDocsToolsScreen(
-      onScanner: _openDocumentScannerSheet,
+      // Single scan entry (2 Dec 2026): the Scanner card opens the
+      // scans view — Document Scanner card (Scan / Edit PDF) plus the
+      // saved-scans list — instead of opening the scanner sheet
+      // directly. The old "My Scans" card did the same job, so it
+      // was removed; nothing is lost, the list lives in this view.
+      onScanner: () => _openDocsTool('docs'),
       onSignSeal: () => _openDocsTool('sign'),
-      onDocuments: () => _openDocsTool('docs'),
       onPaperMaker: _openPaperMaker,
       onProTap: _showProPaywall,
       onSettings: _openSettingsScreen,
