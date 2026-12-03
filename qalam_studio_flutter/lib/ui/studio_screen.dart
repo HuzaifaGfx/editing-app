@@ -4105,8 +4105,13 @@ class _StudioScreenState extends State<StudioScreen>
   /// get the paywall prompt — the lock is checked in the Templates
   /// screen too, this is the second check at the point of use, and
   /// the session enforces a third one in the download flow itself).
-  /// The file downloads on demand into app-private storage,
-  /// XOR-obfuscated, and is cached there afterwards.
+  /// Real layered templates first: the server design JSON (GET
+  /// /api/qalamix/templates/:id/design) opens as an editable project
+  /// — every layer selectable, text editable — exactly like the
+  /// bundled business templates. When the design is missing,
+  /// invalid or unparseable, the flow falls back to the flat raster
+  /// open in [_openDownloadedTemplateFile]: never a crash, never a
+  /// blank project.
   Future<void> _useRemoteTemplate(QalamixRemoteTemplate template) async {
     if (template.isPremium && !QalamixSession.instance.isPremium) {
       unawaited(PaywallTriggers.showIfLockedFeature(
@@ -4116,6 +4121,17 @@ class _StudioScreenState extends State<StudioScreen>
       return;
     }
     try {
+      final design = await _fetchRemoteTemplateDesign(template);
+      final layered = design == null
+          ? null
+          : DesignProject.fromTemplateDesign(
+              design,
+              templateName: template.name,
+            );
+      if (layered != null) {
+        await _openLayeredTemplateProject(layered);
+        return;
+      }
       await QalamixSession.instance.downloadTemplateFile(template);
       if (!mounted) return;
       await _openDownloadedTemplateFile(template);
@@ -4134,9 +4150,57 @@ class _StudioScreenState extends State<StudioScreen>
     }
   }
 
+  /// Fetches a template's layered design JSON, or null when it is
+  /// missing, invalid or unreachable. Any failure here is a
+  /// fallback signal, not an error — the caller opens the flat
+  /// raster instead. (The premium gate is the one exception that
+  /// throws: it is enforced again by the download flow below, which
+  /// surfaces the paywall message.)
+  Future<Map<String, dynamic>?> _fetchRemoteTemplateDesign(
+    QalamixRemoteTemplate template,
+  ) async {
+    try {
+      return await QalamixSession.instance.fetchTemplateDesign(template);
+    } on QalamixApiException {
+      rethrow;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Opens a layered server-template project in the Studio — the
+  /// same open the flat raster path does (save, reload the list,
+  /// reset the Studio state, thumbnail + coach marks), so the
+  /// project behaves exactly like any other project from here on:
+  /// its text layers edit in the Text panel and its page
+  /// background answers to the Canvas Background tools.
+  Future<void> _openLayeredTemplateProject(DesignProject fresh) async {
+    await LocalProjectStore.instance.saveProject(fresh);
+    final list = await LocalProjectStore.instance.loadAllProjects();
+    if (!mounted) return;
+    setState(() {
+      _projects = list;
+      _project = fresh;
+      _pageIndex = 0;
+      _selectedLayerId = null;
+      _panelKind = null;
+      _sheetExpanded = false;
+      _sheetTall = false;
+      _clearUndoHistory();
+      _compareActive = false;
+      _compareOriginalFile = null;
+      _studioEntrySnapshot = (0, fresh.encode());
+      _inStudio = true;
+    });
+    unawaited(_generateAndCacheProjectThumb(fresh));
+    await _showCoachMarksIfNeeded();
+  }
+
   /// Opens a downloaded template file as a new project when it is a
-  /// raster image (PNG / JPG / GIF / WebP). Server templates are
-  /// currently SVG artwork (3 Dec) — Flutter cannot decode SVG
+  /// raster image (PNG / JPG / GIF / WebP). This is the fallback for
+  /// [_useRemoteTemplate]: the layered design is tried first, and
+  /// only when it is missing / invalid does the flow reach here.
+  /// Server templates are currently SVG artwork (3 Dec) — Flutter cannot decode SVG
   /// without a renderer, so those stay cached on the device and the
   /// user gets an honest note instead of a broken canvas.
   ///

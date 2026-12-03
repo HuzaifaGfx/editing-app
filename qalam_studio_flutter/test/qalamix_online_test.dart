@@ -8,8 +8,11 @@
 // + 36 premium; 1 sticker pack; announcements empty).
 
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:qalam_studio/models/design_project.dart';
 import 'package:qalam_studio/online/qalamix_api.dart';
 import 'package:qalam_studio/online/qalamix_session.dart';
 import 'package:qalam_studio/ui/templates_screen.dart';
@@ -50,6 +53,10 @@ class FakeTransport implements QalamixTransport {
 }
 
 void main() {
+  // The design-cache tests mock the path_provider platform channel,
+  // which needs the test binding up before use.
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('QalamixUser', () {
     test('parses /me payload and reports premium active', () {
       final user = QalamixUser.fromJson(<String, dynamic>{
@@ -521,4 +528,403 @@ void main() {
       expect(transport.downloads, isEmpty);
     });
   });
+
+  group('real layered templates (GET /templates/:id/design)', () {
+    // Fixture built from the fixed design schema + the tpl-01.svg
+    // content ("Simple Birthday Card"): 800x1000 page on #F59E0B,
+    // 2 circle shapes, 1 stroke-only frame, 4 text layers, with the
+    // layers at the TOP level (siblings of `page`). Verified
+    // against the live endpoint on 3 Dec 2026: the real design for
+    // this template has the same shape and the same 7 layers.
+    Map<String, dynamic> tpl01Design() =>
+        jsonDecode(_tpl01DesignJson) as Map<String, dynamic>;
+
+    const freeTemplate = QalamixRemoteTemplate(
+      id: 'tpl-01',
+      name: 'Simple Birthday Card',
+      category: 'Birthday',
+      isPremium: false,
+      enabled: true,
+    );
+
+    test('api fetches the design and sends the token when available',
+        () async {
+      final transport = FakeTransport();
+      final api = QalamixApi(transport: transport);
+      transport.jsonResponses[
+              'GET https://api.traceverisys.com/api/qalamix/templates/tpl-01/design'] =
+          (200, _tpl01DesignJson);
+      final design = await api.templateDesign(
+        freeTemplate,
+        token: 'jwt-1',
+      );
+      expect(design['templateId'], 'tpl-01');
+      expect(design['name'], 'Simple Birthday Card');
+      final authHeader = transport.requests.single.$3?['Authorization'];
+      expect(authHeader, 'Bearer jwt-1');
+    });
+
+    test('api fetches a free design with no token and no auth header',
+        () async {
+      final transport = FakeTransport();
+      final api = QalamixApi(transport: transport);
+      transport.jsonResponses[
+              'GET https://api.traceverisys.com/api/qalamix/templates/tpl-01/design'] =
+          (200, _tpl01DesignJson);
+      final design = await api.templateDesign(freeTemplate);
+      expect(design['templateId'], 'tpl-01');
+      expect(
+        transport.requests.single.$3?['Authorization'],
+        isNull,
+      );
+    });
+
+    test('api throws a readable error when the design is missing',
+        () async {
+      final transport = FakeTransport();
+      final api = QalamixApi(transport: transport);
+      transport.jsonResponses[
+              'GET https://api.traceverisys.com/api/qalamix/templates/tpl-01/design'] =
+          (404, '{"error":"Not found"}');
+      expect(
+        () => api.templateDesign(freeTemplate),
+        throwsA(
+          isA<QalamixApiException>().having(
+            (e) => e.message,
+            'message',
+            'Not found',
+          ),
+        ),
+      );
+    });
+
+    test('api rejects a payload with no usable page/layers', () async {
+      final transport = FakeTransport();
+      final api = QalamixApi(transport: transport);
+      transport.jsonResponses[
+              'GET https://api.traceverisys.com/api/qalamix/templates/tpl-01/design'] =
+          (200, '{"version":1,"templateId":"tpl-01","page":{"width":800}}');
+      expect(
+        () => api.templateDesign(freeTemplate),
+        throwsA(
+          isA<QalamixApiException>().having(
+            (e) => e.message,
+            'message',
+            'This template has no layered design yet.',
+          ),
+        ),
+      );
+    });
+
+    test('premium design without a token throws before any request',
+        () async {
+      final transport = FakeTransport();
+      final api = QalamixApi(transport: transport);
+      const premium = QalamixRemoteTemplate(
+        id: 't-premium',
+        name: 'Wedding Invitation Gold',
+        category: 'Wedding',
+        isPremium: true,
+        enabled: true,
+      );
+      expect(
+        () => api.templateDesign(premium),
+        throwsA(isA<QalamixApiException>()),
+      );
+      expect(transport.requests, isEmpty);
+    });
+
+    test('fixture parses into an editable project', () {
+      final project = DesignProject.fromTemplateDesign(
+        tpl01Design(),
+        templateName: 'Simple Birthday Card',
+      );
+      expect(project, isNotNull);
+      final page = project!.pages.single;
+      // Page background + size come from the design, not a default.
+      expect(page.width, 800);
+      expect(page.height, 1000);
+      expect(page.backgroundColor.value, 0xFFF59E0B);
+      // Layer count: 2 circles + 1 frame + 4 texts.
+      expect(page.layers, hasLength(7));
+      // The text layers are ordinary editable text layers.
+      final texts =
+          page.layers.where((l) => l.type == LayerType.text).toList();
+      expect(texts, hasLength(4));
+      expect(
+        texts.map((l) => l.text),
+        containsAll(<String>[
+          'Simple Birthday',
+          'Card',
+          'Happy Birthday!',
+          "You're invited!",
+        ]),
+      );
+      expect(texts.every((l) => l.fontFamily == 'PlusJakartaSans'), isTrue);
+      expect(texts.every((l) => l.isRtl == false), isTrue);
+      // The circles parse as circle shapes with their fills.
+      final circles = page.layers
+          .where((l) =>
+              l.type == LayerType.shape && l.shapeKind == 'circle')
+          .toList();
+      expect(circles, hasLength(2));
+      expect(circles.first.textColor.value, 0xFFFFFFFF);
+      // The frame is a stroke-only rect: transparent fill, white
+      // 4pt stroke, rounded corners.
+      final frame = page.layers.firstWhere((l) => l.name == 'Frame');
+      expect(frame.type, LayerType.shape);
+      expect(frame.shapeKind, 'rect');
+      expect(frame.textColor.value, 0x00000000);
+      expect(frame.shapeStrokeColor.value, 0xFFFFFFFF);
+      expect(frame.shapeStrokeWidth, 4);
+      expect(frame.borderRadius, 24);
+      expect(frame.opacity, 0.5);
+      // Project id follows the online-template convention.
+      expect(project.id, startsWith('proj_tpl_online_'));
+      // Round-trip through encode/decode keeps every layer.
+      final restored = DesignProject.decode(project.encode());
+      expect(restored.pages.single.layers, hasLength(7));
+      expect(
+        restored.pages.single.layers
+            .where((l) => l.type == LayerType.text)
+            .map((l) => l.text),
+        contains('Happy Birthday!'),
+      );
+    });
+
+    test('layers without ids get stable ids', () {
+      final design = <String, dynamic>{
+        'version': 1,
+        'templateId': 'tpl-x',
+        'name': 'No Ids',
+        'page': <String, dynamic>{
+          'width': 800,
+          'height': 1000,
+          'backgroundColor': '#FFFFFF',
+        },
+        'layers': <dynamic>[
+          <String, dynamic>{
+            'type': 'text',
+            'text': 'Hello',
+            'x': 10,
+            'y': 10,
+            'width': 100,
+            'height': 40,
+          },
+        ],
+      };
+      final project = DesignProject.fromTemplateDesign(
+        design,
+        templateName: 'No Ids',
+      );
+      expect(project, isNotNull);
+      expect(project!.pages.single.layers.single.id, 'lyr_0');
+    });
+
+    test('invalid designs fall back (null project, never a crash)', () {
+      // No page at all.
+      expect(
+        DesignProject.fromTemplateDesign(
+          <String, dynamic>{'version': 1, 'templateId': 'tpl-x'},
+          templateName: 'Broken',
+        ),
+        isNull,
+      );
+      // Empty layers.
+      expect(
+        DesignProject.fromTemplateDesign(
+          <String, dynamic>{
+            'version': 1,
+            'templateId': 'tpl-x',
+            'page': <String, dynamic>{
+              'width': 800,
+              'height': 1000,
+            },
+            'layers': <dynamic>[],
+          },
+          templateName: 'Empty',
+        ),
+        isNull,
+      );
+      // Layers that are not objects at all.
+      expect(
+        DesignProject.fromTemplateDesign(
+          <String, dynamic>{
+            'version': 1,
+            'templateId': 'tpl-x',
+            'page': <String, dynamic>{
+              'width': 800,
+              'height': 1000,
+            },
+            'layers': <dynamic>['nope', 42],
+          },
+          templateName: 'Garbage',
+        ),
+        isNull,
+      );
+      // The validator agrees: none of these is a usable design.
+      expect(qalamixIsTemplateDesignJson(<String, dynamic>{}), isFalse);
+      expect(
+        qalamixIsTemplateDesignJson(<String, dynamic>{
+          'page': <String, dynamic>{
+            'width': 800,
+            'height': 1000,
+          },
+          'layers': <dynamic>[],
+        }),
+        isFalse,
+      );
+      expect(
+        qalamixIsTemplateDesignJson(tpl01Design()),
+        isTrue,
+      );
+    });
+
+    test('session refuses a premium design before any network/disk',
+        () async {
+      final transport = FakeTransport();
+      final session =
+          QalamixSession.testInstance(QalamixApi(transport: transport));
+      expect(session.isPremium, isFalse);
+      const premium = QalamixRemoteTemplate(
+        id: 't-premium',
+        name: 'Wedding Invitation Gold',
+        category: 'Wedding',
+        isPremium: true,
+        enabled: true,
+      );
+      expect(
+        () => session.fetchTemplateDesign(premium),
+        throwsA(
+          isA<QalamixApiException>().having(
+            (e) => e.message,
+            'message',
+            'This template needs Qalamix PRO.',
+          ),
+        ),
+      );
+      expect(transport.requests, isEmpty);
+    });
+
+    test('session caches the design on disk; re-open is instant',
+        () async {
+      // path_provider has no platform channel in unit tests, so the
+      // documents dir is mocked to a temp dir for this test only.
+      final tempDir =
+          Directory.systemTemp.createTempSync('qalamix_design_cache_');
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          null,
+        );
+        try {
+          tempDir.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (MethodCall call) async {
+          if (call.method == 'getApplicationDocumentsDirectory') {
+            return tempDir.path;
+          }
+          return null;
+        },
+      );
+      final transport = FakeTransport();
+      transport.jsonResponses[
+              'GET https://api.traceverisys.com/api/qalamix/templates/tpl-01/design'] =
+          (200, _tpl01DesignJson);
+      final session =
+          QalamixSession.testInstance(QalamixApi(transport: transport));
+      final first = await session.fetchTemplateDesign(freeTemplate);
+      expect(first, isNotNull);
+      expect(first!['templateId'], 'tpl-01');
+      // The cached file on disk is obfuscated, not plain JSON — but
+      // it still decodes back to the design in memory.
+      final cachedFiles = tempDir
+          .listSync(recursive: true)
+          .whereType<File>()
+          .toList();
+      expect(cachedFiles, hasLength(1));
+      final rawCache = cachedFiles.single.readAsBytesSync();
+      expect(
+        utf8.decode(rawCache, allowMalformed: true),
+        isNot(contains('Happy Birthday')),
+      );
+      final decodedCache = jsonDecode(
+        utf8.decode(qalamixDeobfuscateBytes(rawCache, 'tpl-01')),
+      );
+      expect(decodedCache, isA<Map<String, dynamic>>());
+      expect(
+        (decodedCache as Map<String, dynamic>)['templateId'],
+        'tpl-01',
+      );
+      // Second fetch serves the cache: no second network request.
+      final second = await session.fetchTemplateDesign(freeTemplate);
+      expect(second, isNotNull);
+      expect(second!['templateId'], 'tpl-01');
+      expect(transport.requests, hasLength(1));
+    });
+
+    test('session returns null (not a crash) when the design fetch fails',
+        () async {
+      final tempDir =
+          Directory.systemTemp.createTempSync('qalamix_design_fail_');
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          null,
+        );
+        try {
+          tempDir.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (MethodCall call) async {
+          if (call.method == 'getApplicationDocumentsDirectory') {
+            return tempDir.path;
+          }
+          return null;
+        },
+      );
+      final transport = FakeTransport();
+      transport.jsonResponses[
+              'GET https://api.traceverisys.com/api/qalamix/templates/tpl-01/design'] =
+          (404, '{"error":"Not found"}');
+      final session =
+          QalamixSession.testInstance(QalamixApi(transport: transport));
+      expect(await session.fetchTemplateDesign(freeTemplate), isNull);
+    });
+  });
 }
+
+/// Fixture: the tpl-01 "Simple Birthday Card" design, built from the
+/// fixed /design schema and the SVG's content — 800x1000 page on
+/// #F59E0B, with 2 circle shapes, 1 stroke-only frame and 4 text
+/// layers at the TOP level (siblings of `page`).
+const String _tpl01DesignJson = '''
+{
+  "version": 1,
+  "templateId": "tpl-01",
+  "name": "Simple Birthday Card",
+  "page": {
+    "width": 800,
+    "height": 1000,
+    "backgroundColor": "#F59E0B"
+  },
+  "layers": [
+      {"id": "lyr_circle_1", "name": "Circle Top", "type": "shape", "x": 60, "y": 60, "width": 120, "height": 120, "shapeKind": "circle", "textColor": "#FFFFFF", "opacity": 0.35},
+      {"id": "lyr_circle_2", "name": "Circle Bottom", "type": "shape", "x": 620, "y": 820, "width": 140, "height": 140, "shapeKind": "circle", "textColor": "#FDE68A", "opacity": 0.5},
+      {"id": "lyr_frame", "name": "Frame", "type": "shape", "x": 40, "y": 40, "width": 720, "height": 920, "shapeKind": "rect", "borderRadius": 24, "textColor": "transparent", "shapeStrokeColor": "#ffffff", "shapeStrokeWidth": 4, "opacity": 0.5},
+      {"id": "lyr_t1", "name": "Title Line 1", "type": "text", "x": 80, "y": 120, "width": 640, "height": 80, "text": "Simple Birthday", "fontFamily": "PlusJakartaSans", "fontSize": 44, "fontWeight": 700, "textColor": "#FFFFFF", "textAlign": "center", "isRtl": false},
+      {"id": "lyr_t2", "name": "Title Line 2", "type": "text", "x": 80, "y": 210, "width": 640, "height": 90, "text": "Card", "fontFamily": "PlusJakartaSans", "fontSize": 64, "fontWeight": 800, "textColor": "#FFFFFF", "textAlign": "center", "isRtl": false},
+      {"id": "lyr_t3", "name": "Greeting", "type": "text", "x": 80, "y": 420, "width": 640, "height": 70, "text": "Happy Birthday!", "fontFamily": "PlusJakartaSans", "fontSize": 40, "fontWeight": 700, "textColor": "#FFFFFF", "textAlign": "center", "isRtl": false},
+      {"id": "lyr_t4", "name": "Invite", "type": "text", "x": 80, "y": 520, "width": 640, "height": 60, "text": "You're invited!", "fontFamily": "PlusJakartaSans", "fontSize": 30, "fontWeight": 500, "textColor": "#FFFBEB", "textAlign": "center", "isRtl": false}
+  ]
+}
+''';

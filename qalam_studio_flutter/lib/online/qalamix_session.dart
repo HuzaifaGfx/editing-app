@@ -347,6 +347,69 @@ class QalamixSession {
     return qalamixDeobfuscateBytes(stored, template.id);
   }
 
+  /// File a cached template design JSON lives under (same
+  /// `templates` area as the downloaded file, distinct name).
+  /// The JSON is stored XOR-obfuscated like the template file
+  /// itself, so a premium design is no easier to lift off disk
+  /// than the file it describes; it is de-obfuscated only in
+  /// memory when read.
+  File _templateDesignFile(Directory dir, QalamixRemoteTemplate template) =>
+      File(p.join(dir.path, '${qalamixSafeId(template.id)}.design'));
+
+  /// Fetches a template's layered design JSON (GET
+  /// /api/qalamix/templates/:id/design), cached on disk next to the
+  /// downloaded template file so a re-open is instant. A cached
+  /// copy is used when it parses as a usable design; a stale or
+  /// missing cache just refetches from the network.
+  ///
+  /// Premium gate, enforced exactly like [downloadTemplateFile]
+  /// (and before any cache or network use): a premium design is
+  /// never served — from cache or network — to a non-premium
+  /// session. Any other failure (offline, bad payload, corrupt
+  /// cache) returns null instead of throwing, so the caller can
+  /// fall back to the flat raster open. Never crashes.
+  Future<Map<String, dynamic>?> fetchTemplateDesign(
+    QalamixRemoteTemplate template,
+  ) async {
+    if (template.isPremium && !isPremium) {
+      throw const QalamixApiException(
+        'This template needs Qalamix PRO.',
+      );
+    }
+    try {
+      final dir = await _onlineDir('templates');
+      final file = _templateDesignFile(dir, template);
+      if (file.existsSync()) {
+        try {
+          final stored = await file.readAsBytes();
+          final text = utf8.decode(qalamixDeobfuscateBytes(
+            stored,
+            template.id,
+          ));
+          final decoded = jsonDecode(text);
+          if (decoded is Map<String, dynamic> &&
+              qalamixIsTemplateDesignJson(decoded)) {
+            return decoded;
+          }
+        } catch (_) {}
+        // Stale / corrupt cache: drop it and refetch below.
+        try {
+          await file.delete();
+        } catch (_) {}
+      }
+      final design = await _api.templateDesign(template, token: _token);
+      try {
+        final bytes = utf8.encode(jsonEncode(design));
+        await file.writeAsBytes(
+          qalamixObfuscateBytes(bytes, template.id),
+        );
+      } catch (_) {}
+      return design;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// File a downloaded sticker is cached under, if present.
   Future<File?> cachedStickerFile(QalamixRemoteSticker sticker) async {
     final dir = await _onlineDir('stickers');

@@ -333,6 +333,19 @@ class QalamixRemoteSticker {
       };
 }
 
+/// True when [json] looks like a layered-template design payload
+/// (GET /api/qalamix/templates/:id/design): a `page` map holding
+/// the canvas size / background, plus a non-empty TOP-level
+/// `layers` list (the layers are siblings of `page`, not inside
+/// it). Used by [QalamixApi.templateDesign] and by the session's
+/// design cache, so both agree on "usable".
+bool qalamixIsTemplateDesignJson(Map<String, dynamic> json) {
+  final page = json['page'];
+  if (page is! Map) return false;
+  final layers = json['layers'];
+  return layers is List && layers.isNotEmpty;
+}
+
 /// Thin client for the Qalamix backend. One instance per app is
 /// enough; pass a fake [QalamixTransport] in tests.
 class QalamixApi {
@@ -553,6 +566,38 @@ class QalamixApi {
         .map(QalamixRemoteTemplate.fromJson)
         .where((t) => t.enabled && t.id.isNotEmpty)
         .toList();
+  }
+
+  /// GET /api/qalamix/templates/:id/design — the layered design for
+  /// one template: `{version, templateId, name, page: {width, height,
+  /// backgroundColor}, layers: [...]}` — the layers are TOP-level,
+  /// siblings of `page`, and each one is plain DesignLayer JSON.
+  /// Free templates are public; premium templates need the same
+  /// auth + premium check as the signed-url flow (Bearer token; the
+  /// server answers 401 with no token, 403 for a free user). Throws
+  /// [QalamixApiException] with a human-readable message when the
+  /// template has no usable design yet.
+  Future<Map<String, dynamic>> templateDesign(
+    QalamixRemoteTemplate template, {
+    String? token,
+  }) async {
+    if (template.isPremium) {
+      if (token == null || token.isEmpty) {
+        throw const QalamixApiException(
+          'Log in with a premium account to open this template.',
+        );
+      }
+    }
+    final json = await _getJson(
+      '/api/qalamix/templates/${template.id}/design',
+      token: token,
+    );
+    if (!qalamixIsTemplateDesignJson(json)) {
+      throw const QalamixApiException(
+        'This template has no layered design yet.',
+      );
+    }
+    return json;
   }
 
   /// GET /api/qalamix/stickers (public list).
