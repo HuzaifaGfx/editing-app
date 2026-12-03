@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
+
 const _amber = Color(0xFFF59E0B);
-const _amberDark = Color(0xFFB45309);
 
 /// One size preset in the export sheet.
 class ExportPreset {
@@ -24,11 +27,6 @@ class ExportPreset {
   /// Small caption under the label, e.g. "1080 × 1920 • 9:16".
   final String note;
 
-  String get aspectLabel {
-    if (width == height) return '1:1';
-    if (width * 16 == height * 9) return '9:16';
-    return '${width}×$height';
-  }
 }
 
 /// The export choices the sheet reports back to the coordinator.
@@ -172,9 +170,10 @@ class _ExportSheetState extends State<ExportSheet> {
       ExportPreset(
         id: 'original',
         label: 'Original',
-        width: widget.canvasWidth.round(),
-        height: widget.canvasHeight.round(),
-        note: '${widget.canvasWidth.round()} × ${widget.canvasHeight.round()}',
+        width: math.max(1, widget.canvasWidth.round()),
+        height: math.max(1, widget.canvasHeight.round()),
+        note:
+            '${math.max(1, widget.canvasWidth.round())} × ${math.max(1, widget.canvasHeight.round())}',
       ),
       const ExportPreset(
         id: 'whatsapp-status',
@@ -199,7 +198,9 @@ class _ExportSheetState extends State<ExportSheet> {
       ),
     ];
     _preset = _presets.first;
-    _format = widget.initialFormat;
+    _format = const <String>{'jpg', 'png'}.contains(widget.initialFormat)
+        ? widget.initialFormat
+        : 'jpg';
     _scale = widget.initialScale;
     _jpgQuality = widget.initialJpgQuality;
   }
@@ -218,24 +219,31 @@ class _ExportSheetState extends State<ExportSheet> {
   String get _smartSuggestion {
     switch (_preset.id) {
       case 'whatsapp-status':
-        return '💡 For WhatsApp Status: 9:16 · JPG 85%';
+        return 'For WhatsApp Status: 9:16 · JPG 85%';
       case 'ig-post':
-        return '💡 For Instagram Post: 1:1 · JPG 85%';
+        return 'For Instagram Post: 1:1 · JPG 85%';
       case 'ig-story':
-        return '💡 For Instagram Story: 9:16 · JPG 85%';
+        return 'For Instagram Story: 9:16 · JPG 85%';
       case 'original':
       default:
-        return '💡 Original size keeps every pixel — best for printing';
+        return 'Original size keeps every pixel — best for printing';
     }
   }
 
   void _export() {
-    widget.onExport(ExportRequest(
-      preset: _preset,
-      format: _format,
-      scale: _scale,
-      jpgQuality: _jpgQuality,
-    ));
+    try {
+      widget.onExport(ExportRequest(
+        preset: _preset,
+        format: _format,
+        scale: _scale,
+        jpgQuality: _jpgQuality,
+      ));
+    } catch (_) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Export failed — please try again.')),
+      );
+      return;
+    }
     Navigator.of(context).pop();
   }
 
@@ -267,19 +275,25 @@ class _ExportSheetState extends State<ExportSheet> {
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                 ),
                 const Spacer(),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF059669).withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: const Text(
-                    'No watermark — free ✓',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF059669),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF059669).withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      'No watermark — free',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFF4ADE80)
+                            : const Color(0xFF047857),
+                      ),
                     ),
                   ),
                 ),
@@ -293,7 +307,7 @@ class _ExportSheetState extends State<ExportSheet> {
                 crossAxisCount: 2,
                 mainAxisSpacing: 8,
                 crossAxisSpacing: 8,
-                childAspectRatio: 2.6,
+                childAspectRatio: 2.2,
               ),
               itemCount: _presets.length,
               itemBuilder: (context, index) {
@@ -333,8 +347,10 @@ class _ExportSheetState extends State<ExportSheet> {
                         const SizedBox(height: 2),
                         Text(
                           preset.note,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 12,
                             fontWeight: FontWeight.w600,
                             color: colorScheme.onSurfaceVariant,
                           ),
@@ -384,10 +400,10 @@ class _ExportSheetState extends State<ExportSheet> {
                   ),
                   child: Text(
                     _format == 'jpg' ? '$_jpgQuality%' : '—',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
-                      color: _amberDark,
+                      color: QalamDesign.accentText(context),
                     ),
                   ),
                 ),
@@ -445,13 +461,15 @@ class _ExportSheetState extends State<ExportSheet> {
               ),
             ),
             const SizedBox(height: 8),
-            const Center(
+            Center(
               child: Text(
-                '✓ No watermark — free, forever',
+                'No watermark — free, forever',
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFF059669),
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFF4ADE80)
+                      : const Color(0xFF047857),
                 ),
               ),
             ),

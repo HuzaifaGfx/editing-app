@@ -64,7 +64,7 @@ class TemplateDetailData {
 /// Back + title + heart (favourite toggle, persisted with the same
 /// flag-file mechanism as `qalamix_true_black.txt`:
 /// `qalamix_fav_template_<id>.txt`), big preview using the template's
-/// gradient art + real Urdu sample text, FREE / 👑 PRO badge, info chips
+/// gradient art + real Urdu sample text, FREE / PRO badge, info chips
 /// (category / size / font / layer count), a "Styles:" row, description,
 /// "More in this style" row (3 square thumbnails), and a sticky bottom
 /// "Use this template →" amber button.
@@ -153,7 +153,15 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
   Future<void> _toggleFavourite() async {
     final next = !_isFavourite;
     setState(() => _isFavourite = next);
-    await TemplateDetailScreen.setFavourite(widget.data.id, next);
+    try {
+      await TemplateDetailScreen.setFavourite(widget.data.id, next);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isFavourite = !next);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save favourite.')),
+      );
+    }
   }
 
   void _pickStyle(String name) {
@@ -162,16 +170,28 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
   }
 
   void _shuffleStyle() {
-    final random = math.Random();
-    final name = TemplateDetailScreen
-        .styleNames[random.nextInt(TemplateDetailScreen.styleNames.length)];
-    _pickStyle(name);
+    final others = TemplateDetailScreen.styleNames
+        .where((name) => name != _selectedStyle)
+        .toList();
+    if (others.isEmpty) return;
+    _pickStyle(others[math.Random().nextInt(others.length)]);
   }
 
   @override
   Widget build(BuildContext context) {
     final data = widget.data;
     final colorScheme = Theme.of(context).colorScheme;
+    StylePreset? preset;
+    for (final candidate in kStylePresets) {
+      if (candidate.name == _selectedStyle) {
+        preset = candidate;
+        break;
+      }
+    }
+    final previewColors = preset == null
+        ? <Color>[data.base, data.accent]
+        : preset.palette.take(2).toList();
+    final previewFont = preset?.headingFontFamily ?? data.urduFontFamily;
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -212,10 +232,7 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                             gradient: LinearGradient(
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
-                              colors: <Color>[
-                                data.base,
-                                data.accent,
-                              ],
+                              colors: previewColors,
                             ),
                           ),
                           child: Stack(
@@ -229,7 +246,7 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                                       textDirection: TextDirection.rtl,
                                       textAlign: TextAlign.center,
                                       style: TextStyle(
-                                        fontFamily: data.urduFontFamily,
+                                        fontFamily: previewFont,
                                         fontSize: 30,
                                         // Nastaliq-safe: tall line-height,
                                         // NO letter-spacing.
@@ -271,9 +288,9 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                                     borderRadius: BorderRadius.circular(999),
                                   ),
                                   child: Text(
-                                    data.isPro ? '👑 PRO' : 'FREE',
+                                    data.isPro ? 'PRO' : 'FREE',
                                     style: const TextStyle(
-                                      fontSize: 11,
+                                      fontSize: 12,
                                       fontWeight: FontWeight.w800,
                                       color: Colors.white,
                                     ),
@@ -292,8 +309,6 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                       children: <String>[
                         data.category,
                         data.size,
-                        data.fontName,
-                        '${data.layerCount} text layers',
                       ]
                           .map(
                             (label) => Chip(
@@ -302,7 +317,7 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                               backgroundColor: colorScheme.surface,
                               side: BorderSide(color: colorScheme.outline),
                               labelStyle: TextStyle(
-                                fontSize: 11.5,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w600,
                                 color: colorScheme.onSurface,
                               ),
@@ -419,7 +434,7 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
-                                          fontSize: 11,
+                                          fontSize: 12,
                                           fontWeight: FontWeight.w700,
                                           color: Colors.white,
                                         ),

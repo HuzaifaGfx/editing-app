@@ -191,7 +191,7 @@ class _CreateChooserSheetState extends State<CreateChooserSheet> {
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: Colors.black.withOpacity(0.04),
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(12),
         ),
         child: wide
@@ -266,7 +266,7 @@ class _CreateChooserSheetState extends State<CreateChooserSheet> {
                 width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: Colors.black26,
+                  color: Theme.of(context).colorScheme.outlineVariant,
                   borderRadius: BorderRadius.circular(999),
                 ),
               ),
@@ -301,9 +301,11 @@ class _CreateChooserSheetState extends State<CreateChooserSheet> {
             ),
             const SizedBox(height: 8),
             _tile(CreateChoice.scan, wide: true),
+            const SizedBox(height: 8),
+            _tile(CreateChoice.paper, wide: true),
             const SizedBox(height: 16),
             Text(
-              'Size',
+              'Size — applies to Blank colour',
               style: TextStyle(
                 fontFamily: 'PlusJakartaSans',
                 fontSize: 12,
@@ -379,7 +381,7 @@ class _CreateChooserSheetState extends State<CreateChooserSheet> {
                               textAlign: TextAlign.center,
                               style: const TextStyle(
                                 fontFamily: 'PlusJakartaSans',
-                                fontSize: 10,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),

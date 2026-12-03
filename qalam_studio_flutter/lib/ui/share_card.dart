@@ -194,7 +194,7 @@ class _BeforeAfterShareCardState extends State<BeforeAfterShareCard> {
         Text(
           'Free forever — no watermark on your design',
           style: TextStyle(
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: FontWeight.w600,
             color: colorScheme.onSurfaceVariant,
           ),

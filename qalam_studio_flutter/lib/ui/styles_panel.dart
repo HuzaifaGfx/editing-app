@@ -159,12 +159,27 @@ class StylesPanel extends StatelessWidget {
                   fontWeight: FontWeight.w800,
                 ),
               ),
-              style: TextButton.styleFrom(foregroundColor: _amber),
+              style: TextButton.styleFrom(
+              foregroundColor: QalamDesign.accentText(context),
+            ),
             ),
           ],
         ),
         const SizedBox(height: 4),
-        GridView.builder(
+        if (presets.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Text(
+              'No text styles yet.',
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 12,
+                color: QalamDesign.muted(context),
+              ),
+            ),
+          )
+        else
+          GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -183,10 +198,12 @@ class StylesPanel extends StatelessWidget {
               child: Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.03),
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: selected ? _amber : Colors.black12,
+                    color: selected
+                        ? _amber
+                        : Theme.of(context).colorScheme.outlineVariant,
                     width: selected ? 2 : 1,
                   ),
                 ),
@@ -196,6 +213,8 @@ class StylesPanel extends StatelessWidget {
                   children: [
                     Text(
                       preset.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontFamily: preset.headingFontFamily,
                         fontSize: preset.headingFontFamily == 'NotoNastaliqUrdu'
@@ -218,7 +237,11 @@ class StylesPanel extends StatelessWidget {
                             decoration: BoxDecoration(
                               color: color,
                               shape: BoxShape.circle,
-                              border: Border.all(color: Colors.black12),
+                              border: Border.all(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .outlineVariant,
+                            ),
                             ),
                           ),
                       ],
@@ -234,7 +257,7 @@ class StylesPanel extends StatelessWidget {
           'One tap sets the font + palette on every text layer at once.',
           style: TextStyle(
             fontFamily: 'PlusJakartaSans',
-            fontSize: 11,
+            fontSize: 12,
             color: QalamDesign.muted(context),
           ),
         ),

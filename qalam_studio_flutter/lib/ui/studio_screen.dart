@@ -780,7 +780,7 @@ class _StudioScreenState extends State<StudioScreen>
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 11,
+                                        fontSize: 12,
                                         color: isDark
                                             ? const Color(0xFF94A3B8)
                                             : const Color(0xFF475569),
@@ -958,7 +958,7 @@ class _StudioScreenState extends State<StudioScreen>
                           Text(
                               'Urdu Nastaliq & Business Design Suite (Offline)',
                               style:
-                                  TextStyle(fontSize: 11.5, color: _subColor)),
+                                  TextStyle(fontSize: 12, color: _subColor)),
                         ],
                       ),
                     ),
@@ -1068,7 +1068,7 @@ class _StudioScreenState extends State<StudioScreen>
                   const SizedBox(height: 2),
                   Text(subtitle,
                       style: TextStyle(
-                          fontSize: 11.5, color: _subColor, height: 1.35)),
+                          fontSize: 12, color: _subColor, height: 1.35)),
                 ],
               ),
             ),
@@ -2278,7 +2278,7 @@ class _StudioScreenState extends State<StudioScreen>
               title: const Text('Transparent Background',
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
               subtitle: const Text('Export overlays without canvas fill',
-                  style: TextStyle(fontSize: 11)),
+                  style: TextStyle(fontSize: 12)),
               value: transparent,
               activeColor: _amber,
               onChanged: (v) => setFooterState(() => transparent = v),
@@ -3436,9 +3436,9 @@ class _StudioScreenState extends State<StudioScreen>
         Text(
           'Create',
           style: TextStyle(
-            fontSize: 10,
+            fontSize: 12,
             fontWeight: FontWeight.w700,
-            color: _isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706),
+            color: _isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
           ),
         ),
       ],
@@ -6084,7 +6084,7 @@ class _StudioScreenState extends State<StudioScreen>
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 10.5,
+                    fontSize: 12,
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
                     color: color,
                   ),
@@ -7391,7 +7391,7 @@ class _StudioScreenState extends State<StudioScreen>
                     },
                     child: Text('Center Both',
                         style: TextStyle(
-                            fontSize: 11.5,
+                            fontSize: 12,
                             fontWeight: FontWeight.w700,
                             color: _accentText)),
                   ),
@@ -8912,7 +8912,7 @@ class _StudioScreenState extends State<StudioScreen>
                         const SizedBox(height: 2),
                         Text(
                           'Scan or upload pages · Live Preview · PDF / JPEG',
-                          style: TextStyle(fontSize: 11.5, color: _subColor),
+                          style: TextStyle(fontSize: 12, color: _subColor),
                         ),
                       ],
                     ),
@@ -9453,7 +9453,7 @@ class _StudioScreenState extends State<StudioScreen>
               label: Text(
                 hasCustom ? 'Change Photo' : 'My Photo',
                 style: const TextStyle(
-                    fontSize: 11.5, fontWeight: FontWeight.w700),
+                    fontSize: 12, fontWeight: FontWeight.w700),
               ),
             ),
           ],
@@ -9461,7 +9461,7 @@ class _StudioScreenState extends State<StudioScreen>
         const SizedBox(height: 3),
         Text(
           'Tap any effect card to open Studio with that look ready to adjust & export.',
-          style: TextStyle(fontSize: 11.5, color: _subColor),
+          style: TextStyle(fontSize: 12, color: _subColor),
         ),
         const SizedBox(height: 10),
         GridView.builder(
@@ -9543,7 +9543,7 @@ class _StudioScreenState extends State<StudioScreen>
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: Colors.white.withOpacity(0.82),
-                              fontSize: 10,
+                              fontSize: 12,
                               height: 1.2,
                             ),
                           ),
@@ -10271,7 +10271,7 @@ class _StudioScreenState extends State<StudioScreen>
                 child: Text(
                   sorts[i].$2,
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w700,
                     color:
                         _projectSort == sorts[i].$1 ? Colors.white : _textColor,
@@ -10482,7 +10482,7 @@ class _StudioScreenState extends State<StudioScreen>
                     meta,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 10.5, color: _subColor),
+                    style: TextStyle(fontSize: 12, color: _subColor),
                   ),
                 ],
               ),
@@ -10588,7 +10588,7 @@ class _StudioScreenState extends State<StudioScreen>
                   child: ChoiceChip(
                     label: Text(p.$2,
                         style: TextStyle(
-                            fontSize: 11.5,
+                            fontSize: 12,
                             fontWeight:
                                 selected ? FontWeight.w700 : FontWeight.w600)),
                     selected: selected,
@@ -10610,7 +10610,7 @@ class _StudioScreenState extends State<StudioScreen>
                 label: Text(
                   _sigAutoSmooth ? 'Auto Smooth: On' : 'Auto Smooth: Off',
                   style: const TextStyle(
-                      fontSize: 11.5, fontWeight: FontWeight.w700),
+                      fontSize: 12, fontWeight: FontWeight.w700),
                 ),
                 selected: _sigAutoSmooth,
                 selectedColor: _amberTintBg,
@@ -11325,7 +11325,7 @@ class _StudioScreenState extends State<StudioScreen>
                     label,
                     maxLines: 1,
                     style: TextStyle(
-                      fontSize: 11,
+                      fontSize: 12,
                       fontWeight: sel ? FontWeight.w700 : FontWeight.w600,
                       color: sel ? _accentText : _textColor,
                     ),
@@ -11388,7 +11388,7 @@ class _StudioScreenState extends State<StudioScreen>
                           'Type Fonts · Smooth Draw · Scan Sign · Stamp / مہر',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11.5, color: _subColor),
+                          style: TextStyle(fontSize: 12, color: _subColor),
                         ),
                       ],
                     ),
@@ -11486,7 +11486,7 @@ class _StudioScreenState extends State<StudioScreen>
                                   ? 'Transparent PNG'
                                   : 'White Paper',
                               style: const TextStyle(
-                                  fontSize: 10,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w600,
                                   color: Color(0xFF475569)),
                             ),
@@ -11778,7 +11778,7 @@ class _StudioScreenState extends State<StudioScreen>
                                         SizedBox(width: 4),
                                         Text('Big Pad',
                                             style: TextStyle(
-                                                fontSize: 10.5,
+                                                fontSize: 12,
                                                 fontWeight: FontWeight.w600,
                                                 color: Colors.white)),
                                       ],
@@ -11824,7 +11824,7 @@ class _StudioScreenState extends State<StudioScreen>
                   const SizedBox(height: 3),
                   Text(
                     'Scan your signature from white paper with ML Kit Scanner — shadows & paper background are removed automatically.',
-                    style: TextStyle(fontSize: 11.5, color: _subColor),
+                    style: TextStyle(fontSize: 12, color: _subColor),
                   ),
                   const SizedBox(height: 12),
                   if (_sigScanRawPath == null)
@@ -11863,7 +11863,7 @@ class _StudioScreenState extends State<StudioScreen>
                           Text(
                             'Sign on plain paper, scan cleanly, and export a transparent PNG cutout.',
                             textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 11.5, color: _subColor),
+                            style: TextStyle(fontSize: 12, color: _subColor),
                           ),
                           const SizedBox(height: 15),
                           SizedBox(
@@ -11977,7 +11977,7 @@ class _StudioScreenState extends State<StudioScreen>
                                 child: const Text(
                                   'Cleaning...',
                                   style: TextStyle(
-                                      fontSize: 10.5,
+                                      fontSize: 12,
                                       fontWeight: FontWeight.w600,
                                       color: Colors.white),
                                 ),
@@ -12419,7 +12419,7 @@ class _StudioScreenState extends State<StudioScreen>
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 11.5,
+                          fontSize: 12,
                           fontWeight: FontWeight.w700,
                           color: sel ? _accentText : _textColor,
                         ),
@@ -12428,7 +12428,7 @@ class _StudioScreenState extends State<StudioScreen>
                         f.$3,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 10, color: _mutedColor),
+                        style: TextStyle(fontSize: 12, color: _mutedColor),
                       ),
                       Expanded(
                         child: Center(
@@ -13327,7 +13327,7 @@ class _StudioScreenState extends State<StudioScreen>
                                       ? 'Loading full Google Fonts directory...'
                                       : '${entries.length} Google Fonts · Search, Preview & Save .TTF',
                                   style:
-                                      TextStyle(fontSize: 11, color: _subColor),
+                                      TextStyle(fontSize: 12, color: _subColor),
                                 ),
                               ],
                             ),
@@ -13456,7 +13456,7 @@ class _StudioScreenState extends State<StudioScreen>
                                           ? '${entry.script} · Ready'
                                           : entry.script,
                                       style: TextStyle(
-                                        fontSize: 10.5,
+                                        fontSize: 12,
                                         fontWeight: FontWeight.w700,
                                         color: installed
                                             ? const Color(0xFF10B981)
@@ -13859,7 +13859,7 @@ class _StudioScreenState extends State<StudioScreen>
                                 Text(
                                     'Scan or Import Photos · Preview · PDF / JPEG',
                                     style: TextStyle(
-                                        fontSize: 11, color: _subColor)),
+                                        fontSize: 12, color: _subColor)),
                               ],
                             ),
                           ),
@@ -13972,7 +13972,7 @@ class _StudioScreenState extends State<StudioScreen>
                                   child: Text(
                                     'Page ${safeIdx + 1}/${_scannedPages.length} · ${activePage.width}×${activePage.height}',
                                     style: const TextStyle(
-                                        fontSize: 11,
+                                        fontSize: 12,
                                         color: Colors.white,
                                         fontWeight: FontWeight.w600),
                                   ),
@@ -14024,7 +14024,7 @@ class _StudioScreenState extends State<StudioScreen>
                                           ),
                                           child: Text('${i + 1}',
                                               style: const TextStyle(
-                                                  fontSize: 10,
+                                                  fontSize: 12, // KEEP-BADGE
                                                   color: Colors.white,
                                                   fontWeight: FontWeight.w700)),
                                         ),

@@ -28,7 +28,7 @@ class CompareOverlay extends StatefulWidget {
     required this.original,
     this.showHint = false,
     this.hintDuration = const Duration(seconds: 3),
-    this.hintText = '👆 Hold to compare — see the original',
+    this.hintText = 'Hold to compare — see the original',
     this.showButton = true,
     this.buttonLabel = 'Hold to compare',
     this.onHoldChanged,
@@ -171,7 +171,7 @@ class _CompareOverlayState extends State<CompareOverlay> {
                   child: Text(
                     widget.hintText,
                     style: const TextStyle(
-                      fontSize: 10,
+                      fontSize: 12,
                       fontWeight: FontWeight.w800,
                       color: Colors.white,
                     ),
@@ -278,7 +278,7 @@ class _HoldToCompareButtonState extends State<HoldToCompareButton> {
             Text(
               active ? 'Showing original…' : widget.label,
               style: TextStyle(
-                fontSize: 11.5,
+                fontSize: 12,
                 fontWeight: FontWeight.w800,
                 color: active ? const Color(0xFF1C1917) : Colors.white,
               ),

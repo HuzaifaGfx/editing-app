@@ -63,20 +63,17 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
   final TextEditingController _hCtrl = TextEditingController(text: '1403');
 
   String _selectedKey = 'a4_portrait';
-  double _width = 992;
-  double _height = 1403;
+  String? _wError;
+  String? _hError;
   Color _paperColor = const Color(0xFFFAF9F6);
 
   bool get _isDark => Theme.of(context).brightness == Brightness.dark;
-  Color get _panelBg => _isDark ? const Color(0xFF1E222B) : Colors.white;
+  Color get _panelBg => Theme.of(context).colorScheme.surface;
   Color get _cardBg =>
-      _isDark ? const Color(0xFF161920) : const Color(0xFFFAF8F4);
-  Color get _borderColor =>
-      _isDark ? const Color(0xFF2C313C) : const Color(0xFFE7E2D8);
-  Color get _textColor =>
-      _isDark ? const Color(0xFFF8FAFC) : const Color(0xFF1C1917);
-  Color get _subColor =>
-      _isDark ? const Color(0xFF94A3B8) : const Color(0xFF57534E);
+      Theme.of(context).colorScheme.surfaceContainerHighest;
+  Color get _borderColor => Theme.of(context).colorScheme.outlineVariant;
+  Color get _textColor => Theme.of(context).colorScheme.onSurface;
+  Color get _subColor => Theme.of(context).colorScheme.onSurfaceVariant;
   Color get _amber =>
       _isDark ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B);
   Color get _amberTintBg => _isDark
@@ -95,31 +92,46 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
 
   void _selectPreset(_SizePreset preset) {
     setState(() {
+      _wError = null;
+      _hError = null;
       _selectedKey = preset.key;
-      _width = preset.width;
-      _height = preset.height;
       _wCtrl.text = preset.width.round().toString();
       _hCtrl.text = preset.height.round().toString();
     });
+  }
+
+  String? _sizeError(double? value) {
+    if (value == null) return 'Enter a number';
+    if (value < 200 || value > 4096) return '200–4096 only';
+    return null;
   }
 
   void _onCustomChanged() {
     final parsedW = double.tryParse(_wCtrl.text.trim());
     final parsedH = double.tryParse(_hCtrl.text.trim());
     setState(() {
-      _selectedKey = 'custom';
-      if (parsedW != null) _width = parsedW.clamp(200, 4096).toDouble();
-      if (parsedH != null) _height = parsedH.clamp(200, 4096).toDouble();
+      _wError = _sizeError(parsedW);
+      _hError = _sizeError(parsedH);
+      if (_wError == null && _hError == null) {
+        _selectedKey = 'custom';
+      }
     });
   }
 
   void _createProject() {
-    final parsedW = (double.tryParse(_wCtrl.text.trim()) ?? _width)
-        .clamp(200.0, 4096.0)
-        .toDouble();
-    final parsedH = (double.tryParse(_hCtrl.text.trim()) ?? _height)
-        .clamp(200.0, 4096.0)
-        .toDouble();
+    final rawW = double.tryParse(_wCtrl.text.trim());
+    final rawH = double.tryParse(_hCtrl.text.trim());
+    final wError = _sizeError(rawW);
+    final hError = _sizeError(rawH);
+    if (wError != null || hError != null) {
+      setState(() {
+        _wError = wError;
+        _hError = hError;
+      });
+      return;
+    }
+    final parsedW = rawW!.clamp(200.0, 4096.0).toDouble();
+    final parsedH = rawH!.clamp(200.0, 4096.0).toDouble();
     final rawName = _nameCtrl.text.trim();
     final name = rawName.isEmpty ? 'Untitled' : rawName;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -191,7 +203,7 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 12,
                   fontWeight: FontWeight.w700,
                   color: selected ? _accentText : _textColor,
                 ),
@@ -202,7 +214,7 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 10,
+                  fontSize: 12,
                   fontWeight: FontWeight.w600,
                   color: _subColor,
                 ),
@@ -261,6 +273,7 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
             const SizedBox(height: 8),
             TextField(
               controller: _nameCtrl,
+              maxLength: 60,
               textInputAction: TextInputAction.done,
               decoration: const InputDecoration(
                 labelText: 'Project Name',
@@ -313,7 +326,10 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
                     controller: _wCtrl,
                     keyboardType: TextInputType.number,
                     onChanged: (_) => _onCustomChanged(),
-                    decoration: const InputDecoration(labelText: 'Width'),
+                    decoration: InputDecoration(
+                      labelText: 'Width',
+                      errorText: _wError,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -322,7 +338,10 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
                     controller: _hCtrl,
                     keyboardType: TextInputType.number,
                     onChanged: (_) => _onCustomChanged(),
-                    decoration: const InputDecoration(labelText: 'Height'),
+                    decoration: InputDecoration(
+                      labelText: 'Height',
+                      errorText: _hError,
+                    ),
                   ),
                 ),
               ],
@@ -368,7 +387,7 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
             ),
             const SizedBox(height: 16),
             SizedBox(
-              height: 46,
+              height: 48,
               child: FilledButton(
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xFFF59E0B),

@@ -73,13 +73,19 @@ class BackgroundFinish {
 }
 
 class _CheckerPainter extends CustomPainter {
-  const _CheckerPainter();
+  const _CheckerPainter({this.isDark = false});
+
+  final bool isDark;
 
   @override
   void paint(Canvas canvas, Size size) {
     const cell = 12.0;
-    final light = Paint()..color = const Color(0xFFFFFFFF);
-    final dark = Paint()..color = const Color(0xFFE7E5E4);
+    final light = Paint()
+      ..color =
+          isDark ? const Color(0xFF292524) : const Color(0xFFFFFFFF);
+    final dark = Paint()
+      ..color =
+          isDark ? const Color(0xFF1C1917) : const Color(0xFFE7E5E4);
     canvas.drawRect(
       Rect.fromLTWH(0, 0, size.width, size.height),
       light,
@@ -134,7 +140,11 @@ class _BackgroundFinishStripState extends State<BackgroundFinishStrip> {
   Widget _backgroundSwatch(BackgroundChoice choice) {
     switch (choice) {
       case BackgroundChoice.transparent:
-        return CustomPaint(painter: const _CheckerPainter());
+        return CustomPaint(
+          painter: _CheckerPainter(
+            isDark: Theme.of(context).brightness == Brightness.dark,
+          ),
+        );
       case BackgroundChoice.white:
         return Container(color: Colors.white);
       case BackgroundChoice.amberTint:
@@ -210,7 +220,7 @@ class _BackgroundFinishStripState extends State<BackgroundFinishStrip> {
                                   child: const Icon(
                                     Icons.person,
                                     size: 36,
-                                    color: Colors.white,
+                                    color: Color(0xFF1C1917),
                                   ),
                                 )
                               : Image.memory(

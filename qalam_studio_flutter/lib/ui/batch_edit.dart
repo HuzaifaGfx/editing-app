@@ -47,6 +47,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
+
 const Color _amber = Color(0xFFF59E0B);
 
 /// v1 batch cap from the mockup.
@@ -198,7 +200,11 @@ class _BatchEditSheetState extends State<BatchEditSheet> {
                     fontFamily: 'PlusJakartaSans',
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: current == option ? const Color(0xFF92400E) : null,
+                    // Unselected used to be null, which rendered
+                    // white-on-white in light theme.
+                    color: current == option
+                        ? QalamDesign.accentText(context)
+                        : QalamDesign.muted(context),
                   ),
                 ),
             ],
@@ -224,7 +230,7 @@ class _BatchEditSheetState extends State<BatchEditSheet> {
                 width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: Colors.black26,
+                  color: Theme.of(context).colorScheme.outlineVariant,
                   borderRadius: BorderRadius.circular(999),
                 ),
               ),
@@ -239,15 +245,15 @@ class _BatchEditSheetState extends State<BatchEditSheet> {
               ),
             ),
             if (overCap)
-              const Padding(
-                padding: EdgeInsets.only(top: 4),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
                 child: Text(
                   'Batch is limited to 10 photos',
                   style: TextStyle(
                     fontFamily: 'PlusJakartaSans',
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFFB45309),
+                    color: QalamDesign.accentText(context),
                   ),
                 ),
               ),
@@ -276,12 +282,12 @@ class _BatchEditSheetState extends State<BatchEditSheet> {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              subtitle: const Text(
+              subtitle: Text(
                 'Off by default',
                 style: TextStyle(
                   fontFamily: 'PlusJakartaSans',
-                  fontSize: 11,
-                  color: Colors.black54,
+                  fontSize: 12,
+                  color: QalamDesign.muted(context),
                 ),
               ),
               value: _watermark,
@@ -293,7 +299,7 @@ class _BatchEditSheetState extends State<BatchEditSheet> {
               'Applies to:',
               style: TextStyle(
                 fontFamily: 'PlusJakartaSans',
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -353,7 +359,7 @@ class _BatchEditSheetState extends State<BatchEditSheet> {
                                   child: Icon(
                                     Icons.check,
                                     size: 11,
-                                    color: Colors.white,
+                                    color: QalamDesign.ink,
                                   ),
                                 ),
                               ),
@@ -369,7 +375,7 @@ class _BatchEditSheetState extends State<BatchEditSheet> {
                             textAlign: TextAlign.center,
                             style: const TextStyle(
                               fontFamily: 'PlusJakartaSans',
-                              fontSize: 9,
+                              fontSize: 12,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -396,14 +402,14 @@ class _BatchEditSheetState extends State<BatchEditSheet> {
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'v1 cap: 10 photos • Filter + resize batch is free • '
               'BG-remover batch is PRO only',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontFamily: 'PlusJakartaSans',
-                fontSize: 10,
-                color: Colors.black54,
+                fontSize: 12,
+                color: QalamDesign.muted(context),
               ),
             ),
           ],
@@ -453,7 +459,7 @@ class ExportQueueRow extends StatelessWidget {
                 Icon(
                   finished ? Icons.check_circle : Icons.cloud_upload,
                   size: 18,
-                  color: const Color(0xFF92400E),
+                  color: QalamDesign.accentText(context),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -473,7 +479,7 @@ class ExportQueueRow extends StatelessWidget {
             const SizedBox(height: 8),
             LinearProgressIndicator(
               value: progress,
-              backgroundColor: Colors.black12,
+              backgroundColor: Theme.of(context).colorScheme.outlineVariant,
               color: _amber,
               borderRadius: BorderRadius.circular(999),
             ),
@@ -481,10 +487,10 @@ class ExportQueueRow extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 suggestion,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: 'PlusJakartaSans',
-                  fontSize: 11,
-                  color: Colors.black54,
+                  fontSize: 12,
+                  color: QalamDesign.muted(context),
                 ),
               ),
             ],

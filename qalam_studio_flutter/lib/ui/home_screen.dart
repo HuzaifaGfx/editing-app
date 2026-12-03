@@ -361,10 +361,10 @@ class QalamixHomeScreen extends StatelessWidget {
           ),
           child: Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.campaign_rounded,
                 size: 20,
-                color: Color(0xFFB45309),
+                color: QalamDesign.accentText(context),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -399,7 +399,7 @@ class QalamixHomeScreen extends StatelessWidget {
     );
   }
 
-  /// Mockup app top bar: logo left; bell + avatar "H" right.
+  /// App top bar: logo left; bell + avatar right.
   /// Phase E: the bell keeps its 36px visual circle but gets a 48px
   /// hit area; the avatar is decorative only (no tap — it used to open
   /// Docs Tools, a mislabelled affordance; Docs has one entry, More
@@ -459,7 +459,7 @@ class QalamixHomeScreen extends StatelessWidget {
     );
   }
 
-  /// Mockup search bar: 42px, radius 14, white bg, 1px #FDE68A border.
+  /// Search bar: 48px, radius 12, theme surface, amber-tinted border.
   /// Search itself lives on the Templates tab, so tapping goes there.
   Widget _buildSearchBar(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -686,7 +686,7 @@ class _HeroTile extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [Color(0xFFD97706), Color(0xFFEA580C)],
+              colors: [Color(0xFF92400E), Color(0xFF7C2D12)],
             ),
           ),
           child: Column(
@@ -732,12 +732,12 @@ class _HeroTile extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              Text(
+              const Text(
                 'One tap — background removed',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
-                  color: Colors.white.withOpacity(0.85),
+                  color: Colors.white,
                 ),
               ),
             ],
@@ -1072,7 +1072,7 @@ class _AvatarCircle extends StatelessWidget {
         style: const TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w800,
-          color: Colors.white,
+          color: QalamDesign.ink,
         ),
       ),
     );

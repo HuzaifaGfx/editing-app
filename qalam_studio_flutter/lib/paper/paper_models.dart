@@ -304,6 +304,9 @@ class Paper {
     int? dateMs,
     int? timeAllowedMin,
     int? targetMarks,
+    // copyWith uses `?? this.targetMarks`, so clearing the Total
+    // Marks field in edit mode used to silently keep the old target.
+    bool clearTargetMarks = false,
     String? instructions,
     bool? showMarksOnPaper,
     bool? showRollNoNameLines,
@@ -320,7 +323,8 @@ class Paper {
         subject: subject ?? this.subject,
         dateMs: dateMs ?? this.dateMs,
         timeAllowedMin: timeAllowedMin ?? this.timeAllowedMin,
-        targetMarks: targetMarks ?? this.targetMarks,
+        targetMarks:
+            clearTargetMarks ? null : (targetMarks ?? this.targetMarks),
         instructions: instructions ?? this.instructions,
         showMarksOnPaper: showMarksOnPaper ?? this.showMarksOnPaper,
         showRollNoNameLines: showRollNoNameLines ?? this.showRollNoNameLines,

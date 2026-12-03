@@ -33,6 +33,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
 import 'draw_strokes.dart';
 
 export 'draw_strokes.dart' show DrawStrokesPainter, StoredDrawStrokes, Stroke;
@@ -215,9 +216,11 @@ class _DrawPanelState extends State<DrawPanel> {
               _maybeRescaleInitial(size);
               return Container(
                 decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.04),
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.black12),
+                  border: Border.all(
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: Stack(
@@ -271,14 +274,14 @@ class _DrawPanelState extends State<DrawPanel> {
                       ),
                     ),
                     if (_strokes.isEmpty && _currentPoints.isEmpty)
-                      const Center(
+                      Center(
                         child: Text(
                           'Draw with your finger',
                           style: TextStyle(
                             fontFamily: 'PlusJakartaSans',
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
-                            color: Colors.black45,
+                            color: QalamDesign.muted(context),
                           ),
                         ),
                       ),
@@ -296,14 +299,22 @@ class _DrawPanelState extends State<DrawPanel> {
               GestureDetector(
                 onTap: () => setState(() => _color = color),
                 child: Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    color: color,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: _color == color ? _amber : Colors.black26,
-                      width: _color == color ? 2.5 : 1,
+                  width: 44,
+                  height: 44,
+                  alignment: Alignment.center,
+                  color: Colors.transparent,
+                  child: Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: _color == color
+                            ? _amber
+                            : Theme.of(context).colorScheme.outlineVariant,
+                        width: _color == color ? 2.5 : 1,
+                      ),
                     ),
                   ),
                 ),
@@ -348,13 +359,13 @@ class _DrawPanelState extends State<DrawPanel> {
           ],
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           'Strokes are saved with the project and drawn onto the export — '
           'they no longer vanish on save.',
           style: TextStyle(
             fontFamily: 'PlusJakartaSans',
-            fontSize: 11,
-            color: Colors.black54,
+            fontSize: 12,
+            color: QalamDesign.muted(context),
           ),
         ),
         const SizedBox(height: 12),
@@ -376,9 +387,7 @@ class _DrawPanelState extends State<DrawPanel> {
             const SizedBox(width: 8),
             Expanded(
               child: FilledButton(
-                onPressed: _strokes.isEmpty
-                    ? null
-                    : () => widget.onStrokesDone(_stored),
+                onPressed: () => widget.onStrokesDone(_stored),
                 style: FilledButton.styleFrom(backgroundColor: _amber),
                 child: Text(
                   'Done (${_strokes.length} stroke${_strokes.length == 1 ? '' : 's'})',

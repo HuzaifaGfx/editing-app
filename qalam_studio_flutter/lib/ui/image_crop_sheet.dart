@@ -106,6 +106,7 @@ class _ImageCropSheet extends StatefulWidget {
 class _ImageCropSheetState extends State<_ImageCropSheet> {
   ui.Image? _decodedPreview;
   bool _loading = true;
+  bool _loadFailed = false;
   bool _applying = false;
   int _quarterTurns = 0;
   double? _aspectRatio; // null = free, 1.0 = 1:1, 0.8 = 4:5
@@ -130,7 +131,10 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
     try {
       final f = File(widget.imagePath);
       if (!f.existsSync()) {
-        if (mounted) setState(() => _loading = false);
+        if (mounted) setState(() {
+          _loading = false;
+          _loadFailed = true;
+        });
         return;
       }
       final bytes = await f.readAsBytes();
@@ -146,7 +150,12 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
         _loading = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadFailed = true;
+        });
+      }
     }
   }
 
@@ -372,7 +381,7 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
         onTap: () => _setAspect(ratio),
         borderRadius: BorderRadius.circular(12),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
             color: sel ? selChipBg : chipBg,
             borderRadius: BorderRadius.circular(12),
@@ -403,9 +412,10 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
               Container(
                 width: 38,
                 height: 4,
@@ -457,10 +467,27 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
                   border: Border.all(color: border),
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: _loading || _decodedPreview == null
+                child: _loading
                     ? const Center(
                         child: CircularProgressIndicator(color: amber))
-                    : LayoutBuilder(
+                    : _loadFailed || _decodedPreview == null
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Text(
+                                'Could not load this photo. '
+                                'It may be damaged or in an '
+                                'unsupported format.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: sub,
+                                ),
+                              ),
+                            ),
+                          )
+                        : LayoutBuilder(
                         builder: (ctx, box) {
                           final eff = _effectiveImageSize;
                           const pad = 14.0;
@@ -506,7 +533,7 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
                   const Spacer(),
                   Text(
                     'Drag corners to crop',
-                    style: TextStyle(fontSize: 11.5, color: sub),
+                    style: TextStyle(fontSize: 12, color: sub),
                   ),
                 ],
               ),
@@ -557,7 +584,8 @@ class _ImageCropSheetState extends State<_ImageCropSheet> {
                   ),
                 ],
               ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

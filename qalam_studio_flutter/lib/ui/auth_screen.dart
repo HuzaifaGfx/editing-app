@@ -166,7 +166,7 @@ class _QalamixAuthScreenState extends State<QalamixAuthScreen> {
                   style: const TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.w800,
-                    color: Colors.white,
+                    color: Color(0xFF1C1917),
                   ),
                 ),
               ),
@@ -259,7 +259,7 @@ class _QalamixAuthScreenState extends State<QalamixAuthScreen> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             content: Text(
-                              'Pro is coming on 3 Dec — the plan will be available then.',
+                              'Pro payments open with the Play Store launch — nothing is charged today.',
                             ),
                           ),
                         );
@@ -391,15 +391,20 @@ class _QalamixAuthScreenState extends State<QalamixAuthScreen> {
               padding:
                   const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: const Color(0xFFDC2626).withOpacity(0.1),
+                color: (Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFFF87171)
+                        : const Color(0xFFB91C1C))
+                    .withOpacity(0.12),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
                 _error!,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFFDC2626),
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFFF87171)
+                      : const Color(0xFFB91C1C),
                 ),
               ),
             ),

@@ -95,13 +95,11 @@ class _ObjectEraserScreenState extends State<ObjectEraserScreen> {
   Color get _amber =>
       _isDark ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B);
 
-  Color get _cardBg => _isDark ? const Color(0xFF1E222B) : Colors.white;
+  Color get _cardBg => Theme.of(context).colorScheme.surface;
 
-  Color get _borderColor =>
-      _isDark ? const Color(0xFF2C313C) : const Color(0xFFE7E2D8);
+  Color get _borderColor => Theme.of(context).colorScheme.outlineVariant;
 
-  Color get _subColor =>
-      _isDark ? const Color(0xFF94A3B8) : const Color(0xFF57534E);
+  Color get _subColor => Theme.of(context).colorScheme.onSurfaceVariant;
 
   int get _maskPointCount {
     var count = _currentStroke.length;
@@ -328,7 +326,7 @@ class _ObjectEraserScreenState extends State<ObjectEraserScreen> {
                       child: const Text(
                         'Paint over the object to remove it',
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 12,
                           fontWeight: FontWeight.w700,
                           color: Colors.white,
                         ),

@@ -37,6 +37,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../online/qalamix_api.dart';
+import 'design_system.dart';
 
 const Color _amber = Color(0xFFF59E0B);
 
@@ -412,7 +413,11 @@ class _AddPanelState extends State<AddPanel> {
               fontFamily: 'PlusJakartaSans',
               fontSize: 12,
               fontWeight: FontWeight.w800,
-              color: selected ? const Color(0xFF92400E) : Colors.black54,
+              // Theme-aware: the old `Colors.black54` was invisible
+              // on a dark sheet.
+              color: selected
+                  ? QalamDesign.accentText(context)
+                  : QalamDesign.muted(context),
             ),
           ),
         ),
@@ -454,9 +459,11 @@ class _AddPanelState extends State<AddPanel> {
                   fontFamily: 'PlusJakartaSans',
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
+                  // Unselected used to be null, which rendered
+                  // white-on-white in light theme.
                   color: _stickerCategory == category
-                      ? const Color(0xFF92400E)
-                      : null,
+                      ? QalamDesign.accentText(context)
+                      : QalamDesign.muted(context),
                 ),
               ),
           ],
@@ -479,7 +486,7 @@ class _AddPanelState extends State<AddPanel> {
               borderRadius: BorderRadius.circular(12),
               child: Container(
                 decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.04),
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Row(
@@ -503,13 +510,13 @@ class _AddPanelState extends State<AddPanel> {
         ),
         if (widget.cutoutBytes != null) ...[
           const SizedBox(height: 10),
-          const Text(
+          Text(
             'My stickers',
             style: TextStyle(
               fontFamily: 'PlusJakartaSans',
               fontSize: 12,
               fontWeight: FontWeight.w800,
-              color: Colors.black54,
+              color: QalamDesign.muted(context),
             ),
           ),
           const SizedBox(height: 6),
@@ -539,13 +546,13 @@ class _AddPanelState extends State<AddPanel> {
         // untouched — when the list is empty this section vanishes.
         if (widget.onlineStickers.isNotEmpty) ...[
           const SizedBox(height: 14),
-          const Text(
+          Text(
             'Online stickers',
             style: TextStyle(
               fontFamily: 'PlusJakartaSans',
               fontSize: 12,
               fontWeight: FontWeight.w800,
-              color: Colors.black54,
+              color: QalamDesign.muted(context),
             ),
           ),
           const SizedBox(height: 6),
@@ -567,7 +574,7 @@ class _AddPanelState extends State<AddPanel> {
                 borderRadius: BorderRadius.circular(12),
                 child: Container(
                   decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.04),
+                    color: Theme.of(context).colorScheme.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Row(
@@ -628,10 +635,15 @@ class _AddPanelState extends State<AddPanel> {
                 () => _calligraphyStyle = CalligraphyStyle.gold,
               ),
               selectedColor: _amber.withOpacity(0.18),
-              labelStyle: const TextStyle(
+              labelStyle: TextStyle(
                 fontFamily: 'PlusJakartaSans',
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
+                // The old style had no colour at all, so the label
+                // rendered white-on-white in light theme.
+                color: !_calligraphyStyle.is3d
+                    ? QalamDesign.accentText(context)
+                    : QalamDesign.muted(context),
               ),
             ),
             const SizedBox(width: 8),
@@ -642,20 +654,27 @@ class _AddPanelState extends State<AddPanel> {
                 () => _calligraphyStyle = CalligraphyStyle.threeD,
               ),
               selectedColor: _amber.withOpacity(0.18),
-              labelStyle: const TextStyle(
+              labelStyle: TextStyle(
                 fontFamily: 'PlusJakartaSans',
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
+                color: _calligraphyStyle.is3d
+                    ? QalamDesign.accentText(context)
+                    : QalamDesign.muted(context),
               ),
             ),
             const Spacer(),
-            const Text(
-              'Allah & Prophet ﷺ names',
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                color: Colors.black54,
+            Flexible(
+              child: Text(
+                'Allah & Prophet ﷺ names',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: QalamDesign.muted(context),
+                ),
               ),
             ),
           ],
@@ -667,8 +686,10 @@ class _AddPanelState extends State<AddPanel> {
             borderRadius: BorderRadius.circular(12),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: const BoxDecoration(
-                border: Border(bottom: BorderSide(color: Colors.black12)),
+              decoration: BoxDecoration(
+                border: Border(
+                bottom: BorderSide(
+                    color: Theme.of(context).colorScheme.outlineVariant)),
               ),
               child: Row(
                 children: [
@@ -713,11 +734,11 @@ class _AddPanelState extends State<AddPanel> {
                   const Spacer(),
                   Text(
                     _calligraphyStyle.name,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: 'PlusJakartaSans',
-                      fontSize: 11,
+                      fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFF92400E),
+                      color: QalamDesign.accentText(context),
                     ),
                   ),
                 ],
@@ -759,14 +780,28 @@ class _AddPanelState extends State<AddPanel> {
           ),
         ),
         const SizedBox(height: 6),
+        if (shown.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Text(
+              'No shayari matches "$_quoteQuery".',
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 12,
+                color: QalamDesign.muted(context),
+              ),
+            ),
+          ),
         for (final quote in shown)
           InkWell(
             onTap: () => widget.onAddQuote(quote.urdu),
             borderRadius: BorderRadius.circular(12),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: const BoxDecoration(
-                border: Border(bottom: BorderSide(color: Colors.black12)),
+              decoration: BoxDecoration(
+                border: Border(
+                bottom: BorderSide(
+                    color: Theme.of(context).colorScheme.outlineVariant)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -783,10 +818,10 @@ class _AddPanelState extends State<AddPanel> {
                   ),
                   Text(
                     '${quote.roman} — ${quote.poet}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: 'PlusJakartaSans',
-                      fontSize: 10,
-                      color: Colors.black54,
+                      fontSize: 12,
+                      color: QalamDesign.muted(context),
                     ),
                   ),
                 ],
@@ -794,12 +829,12 @@ class _AddPanelState extends State<AddPanel> {
             ),
           ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           'Tap a line — it drops in as a styled Nastaliq text layer.',
           style: TextStyle(
             fontFamily: 'PlusJakartaSans',
-            fontSize: 11,
-            color: Colors.black54,
+            fontSize: 12,
+            color: QalamDesign.muted(context),
           ),
         ),
       ],
@@ -814,9 +849,9 @@ class _AddPanelState extends State<AddPanel> {
       children: [
         Row(
           children: [
-            _tabButton(0, '✿ Stickers'),
-            _tabButton(1, '✒ Calligraphy'),
-            _tabButton(2, '❝ Quotes'),
+            _tabButton(0, 'Stickers'),
+            _tabButton(1, 'Calligraphy'),
+            _tabButton(2, 'Quotes'),
           ],
         ),
         const SizedBox(height: 12),
@@ -837,10 +872,14 @@ class _AddPanelState extends State<AddPanel> {
               ),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: const Row(
+            child: Row(
               children: [
-                Text('✂️', style: TextStyle(fontSize: 18)),
-                SizedBox(width: 10),
+                Icon(
+                  Icons.content_cut_rounded,
+                  size: 18,
+                  color: QalamDesign.accentText(context),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -858,8 +897,8 @@ class _AddPanelState extends State<AddPanel> {
                         'Pick a photo → auto-cutout (ML Kit) → Save to My stickers',
                         style: TextStyle(
                           fontFamily: 'PlusJakartaSans',
-                          fontSize: 10,
-                          color: Colors.black54,
+                          fontSize: 12,
+                          color: QalamDesign.muted(context),
                         ),
                       ),
                     ],
@@ -871,7 +910,7 @@ class _AddPanelState extends State<AddPanel> {
                     fontFamily: 'PlusJakartaSans',
                     fontSize: 12,
                     fontWeight: FontWeight.w800,
-                    color: Color(0xFF92400E),
+                    color: QalamDesign.accentText(context),
                   ),
                 ),
               ],

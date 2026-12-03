@@ -32,6 +32,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
+
 const Color _amber = Color(0xFFF59E0B);
 
 /// Cap from the mockup: ~20 steps per project.
@@ -144,7 +146,7 @@ class EditStackSheet extends StatelessWidget {
                 width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: Colors.black26,
+                  color: Theme.of(context).colorScheme.outlineVariant,
                   borderRadius: BorderRadius.circular(999),
                 ),
               ),
@@ -161,28 +163,32 @@ class EditStackSheet extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  'autosaved with the project • ${shown.length} of $maxSteps steps',
-                  style: const TextStyle(
-                    fontFamily: 'PlusJakartaSans',
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.black54,
+                Flexible(
+                  child: Text(
+                    'Session only • ${shown.length} of $maxSteps steps',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'PlusJakartaSans',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: QalamDesign.muted(context),
+                    ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 8),
             if (shown.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Text(
                   'No edits yet — your steps will appear here.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontFamily: 'PlusJakartaSans',
                     fontSize: 13,
-                    color: Colors.black54,
+                    color: QalamDesign.muted(context),
                   ),
                 ),
               )
@@ -203,7 +209,7 @@ class EditStackSheet extends StatelessWidget {
                           fontFamily: 'PlusJakartaSans',
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
-                          color: step.enabled ? null : Colors.black38,
+                          color: step.enabled ? null : QalamDesign.muted(context),
                         ),
                       ),
                       trailing: Row(
@@ -221,7 +227,7 @@ class EditStackSheet extends StatelessWidget {
                                   : Icons.visibility_off,
                               size: 20,
                             ),
-                            color: step.enabled ? _amber : Colors.black38,
+                            color: step.enabled ? _amber : QalamDesign.muted(context),
                           ),
                           IconButton(
                             onPressed: () => onReopen(step),
@@ -241,14 +247,14 @@ class EditStackSheet extends StatelessWidget {
                 ),
               ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Tap a step to reopen it • The eye hides a step without '
               'deleting • Stack capped at ~20 steps per project • '
               'Session-only until the 3 Dec schema change.',
               style: TextStyle(
                 fontFamily: 'PlusJakartaSans',
-                fontSize: 11,
-                color: Colors.black54,
+                fontSize: 12,
+                color: QalamDesign.muted(context),
               ),
             ),
           ],

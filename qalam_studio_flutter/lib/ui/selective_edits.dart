@@ -404,7 +404,7 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
                         'Tap photo = point • Pinch = radius',
                         style: TextStyle(
                           fontFamily: 'PlusJakartaSans',
-                          fontSize: 9,
+                          fontSize: 12,
                           fontWeight: FontWeight.w800,
                           color: Colors.white,
                         ),
@@ -434,7 +434,7 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
                   : '${_points.length} point${_points.length == 1 ? '' : 's'} saved for the masked engine',
               style: TextStyle(
                 fontFamily: 'PlusJakartaSans',
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w700,
                 color: QalamDesign.accentText(context),
               ),
@@ -558,12 +558,12 @@ class _SelectiveEditsPanelState extends State<SelectiveEditsPanel> {
         ),
         Text(
           'Edits apply to the whole photo. Control points are saved for '
-          'the masked engine (3 Dec) — they don\'t change the photo yet. '
+          'the masked engine — they don\'t change the photo yet. '
           'Subject / Sky / Background masks and Structure are hidden until '
-          'then.',
+          'the engine arrives.',
           style: TextStyle(
             fontFamily: 'PlusJakartaSans',
-            fontSize: 11,
+            fontSize: 12,
             color: QalamDesign.muted(context),
           ),
         ),

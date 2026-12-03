@@ -98,9 +98,18 @@ class QalamixApp extends StatelessWidget {
         labelSmall: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, height: 1.4, color: Color(0xFF57534E)),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(48), padding: const EdgeInsets.symmetric(horizontal: 20), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
-      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48), padding: const EdgeInsets.symmetric(horizontal: 20), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
-      textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
-      chipTheme: const ChipThemeData(labelStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w600), padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8), shape: StadiumBorder()),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFB45309), minimumSize: const Size.fromHeight(48), padding: const EdgeInsets.symmetric(horizontal: 20), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
+      textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: const Color(0xFFB45309), minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
+      chipTheme: const ChipThemeData(
+        // Label colours are explicit: the old style set only size/weight,
+        // so the effective label colour resolved to null and ChoiceChip
+        // labels rendered white-on-white in light theme (Time Allowed
+        // options, Add Question types, sticker categories, ...).
+        labelStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF57534E)),
+        secondaryLabelStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF92400E)),
+        padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        shape: StadiumBorder(),
+      ),
       dialogTheme: DialogTheme(shape: RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(20))), titleTextStyle: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Color(0xFF1C1917)), contentTextStyle: TextStyle(fontSize: 16, color: Color(0xFF57534E))),
       bottomSheetTheme: const BottomSheetThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))), backgroundColor: Colors.white),
       dividerTheme: const DividerThemeData(color: Color(0xFFF5F5F4), thickness: 1, space: 1),
@@ -108,6 +117,11 @@ class QalamixApp extends StatelessWidget {
         primary: amberNib,
         onPrimary: inkOnAmber,
         secondary: QalamDesign.accentTextLight,
+        // Explicit light-amber container: the derived container from the
+        // dark-amber secondary was #B45309 (dark), which made selected
+        // chips and tonal buttons dark-amber with unreadable labels.
+        secondaryContainer: Color(0xFFFEF3C7),
+        onSecondaryContainer: Color(0xFF92400E),
         onSecondary: Colors.white,
         surface: Colors.white,
         onSurface: Color(0xFF1C1917),
@@ -206,9 +220,16 @@ class QalamixApp extends StatelessWidget {
         labelSmall: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, height: 1.4, color: Color(0xFFD6D3D1)),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(48), padding: const EdgeInsets.symmetric(horizontal: 20), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
-      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48), padding: const EdgeInsets.symmetric(horizontal: 20), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
-      textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
-      chipTheme: const ChipThemeData(labelStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w600), padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8), shape: StadiumBorder()),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(foregroundColor: amberDark, minimumSize: const Size.fromHeight(48), padding: const EdgeInsets.symmetric(horizontal: 20), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
+      textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: amberDark, minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
+      chipTheme: const ChipThemeData(
+        // Label colours are explicit (see light theme): a null label
+        // colour makes ChoiceChip labels unreadable.
+        labelStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFFD6D3D1)),
+        secondaryLabelStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFFFDE68A)),
+        padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        shape: StadiumBorder(),
+      ),
       dialogTheme: DialogTheme(shape: RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(20))), titleTextStyle: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Color(0xFFFAFAF9)), contentTextStyle: TextStyle(fontSize: 16, color: Color(0xFFD6D3D1))),
       bottomSheetTheme: const BottomSheetThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))), backgroundColor: Color(0xFF1C1917)),
       dividerTheme: const DividerThemeData(color: Color(0xFF292524), thickness: 1, space: 1),
@@ -216,6 +237,8 @@ class QalamixApp extends StatelessWidget {
         primary: amberNib,
         onPrimary: inkOnAmber,
         secondary: amberDark,
+        secondaryContainer: Color(0xFF78350F),
+        onSecondaryContainer: Color(0xFFFDE68A),
         onSecondary: inkOnAmber,
         surface: Color(0xFF1C1917),
         onSurface: Color(0xFFFAFAF9),
@@ -323,6 +346,20 @@ class QalamixApp extends StatelessWidget {
       ),
       inputDecorationTheme: darkTheme.inputDecorationTheme.copyWith(
         fillColor: Colors.black,
+      ),
+      // Without these, dialogs, bottom sheets and snack bars stayed
+      // #1C1917 while the scaffold went pure black — a visible mix.
+      dialogTheme: darkTheme.dialogTheme.copyWith(
+        backgroundColor: const Color(0xFF101114),
+      ),
+      bottomSheetTheme: darkTheme.bottomSheetTheme.copyWith(
+        backgroundColor: const Color(0xFF101114),
+      ),
+      snackBarTheme: darkTheme.snackBarTheme.copyWith(
+        backgroundColor: const Color(0xFF101114),
+      ),
+      dividerTheme: darkTheme.dividerTheme.copyWith(
+        color: const Color(0xFF1B1E24),
       ),
     );
 

@@ -250,10 +250,11 @@ class _RomanUrduTextPanelState extends State<RomanUrduTextPanel> {
   Widget _toggleButton(RomanUrduScript script, String label) {
     final selected = _script == script;
     return Expanded(
-      child: GestureDetector(
+      child: InkWell(
         onTap: () => _setScript(script),
+        borderRadius: BorderRadius.circular(999),
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 13),
           decoration: BoxDecoration(
             color: selected ? _amber : Colors.transparent,
             borderRadius: BorderRadius.circular(999),
@@ -285,7 +286,7 @@ class _RomanUrduTextPanelState extends State<RomanUrduTextPanel> {
         Container(
           padding: const EdgeInsets.all(4),
           decoration: BoxDecoration(
-            color: Colors.black.withOpacity(0.06),
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
             borderRadius: BorderRadius.circular(999),
           ),
           child: Row(
@@ -346,7 +347,7 @@ class _RomanUrduTextPanelState extends State<RomanUrduTextPanel> {
             'dictionary stay as typed.',
             style: TextStyle(
               fontFamily: 'PlusJakartaSans',
-              fontSize: 11,
+              fontSize: 12,
               color: QalamDesign.muted(context),
             ),
           ),

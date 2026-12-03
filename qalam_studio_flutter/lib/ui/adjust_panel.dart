@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
 import '../models/design_project.dart';
 
 const _amber = Color(0xFFF59E0B);
-const _amberDark = Color(0xFFB45309);
 
 /// Compact Adjust panel — mockup screen ⑩.
 ///
@@ -160,7 +160,7 @@ class _AdjustPanelState extends State<AdjustPanel> {
               icon: const Icon(Icons.restart_alt_rounded, size: 16),
               label: const Text('Reset'),
               style: TextButton.styleFrom(
-                foregroundColor: _amberDark,
+                foregroundColor: QalamDesign.accentText(context),
                 visualDensity: VisualDensity.compact,
                 padding: const EdgeInsets.symmetric(horizontal: 8),
               ),
@@ -241,10 +241,10 @@ class _AdjustPanelState extends State<AdjustPanel> {
               ),
               child: Text(
                 _badge(selectedValue),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
-                  color: _amberDark,
+                  color: QalamDesign.accentText(context),
                 ),
               ),
             ),
@@ -254,7 +254,7 @@ class _AdjustPanelState extends State<AdjustPanel> {
         Text(
           '▲ 0 — centre is neutral; left is less, right is more',
           style: TextStyle(
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: FontWeight.w600,
             color: colorScheme.onSurfaceVariant,
           ),

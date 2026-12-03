@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
 import 'motion.dart';
 
 const _amber = Color(0xFFF59E0B);
@@ -94,13 +95,10 @@ class QalamixDocsToolsScreen extends StatelessWidget {
                   ),
                 ),
                 alignment: Alignment.center,
-                child: const Text(
-                  'H',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                  ),
+                child: const Icon(
+                  Icons.person_rounded,
+                  size: 20,
+                  color: Color(0xFF1C1917),
                 ),
               ),
             ],
@@ -135,7 +133,7 @@ class QalamixDocsToolsScreen extends StatelessWidget {
                     Text(
                       'Design editor — Urdu & English',
                       style: TextStyle(
-                        fontSize: 10.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: colorScheme.onSurface.withOpacity(0.6),
                       ),
@@ -149,17 +147,17 @@ class QalamixDocsToolsScreen extends StatelessWidget {
                 borderRadius: BorderRadius.circular(999),
                 child: Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
                     color: _amber,
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: const Text(
-                    '★ PRO Rs 299',
+                    'PRO Rs 299',
                     style: TextStyle(
-                      fontSize: 10,
+                      fontSize: 12,
                       fontWeight: FontWeight.w800,
-                      color: Colors.white,
+                      color: Color(0xFF1C1917),
                     ),
                   ),
                 ),
@@ -208,7 +206,7 @@ class QalamixDocsToolsScreen extends StatelessWidget {
               'nothing is lost, only moved.',
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w600,
                 color: colorScheme.onSurface.withOpacity(0.55),
               ),
@@ -225,7 +223,7 @@ class QalamixDocsToolsScreen extends StatelessWidget {
     return Text(
       label.toUpperCase(),
       style: TextStyle(
-        fontSize: 10.5,
+        fontSize: 12,
         fontWeight: FontWeight.w800,
         letterSpacing: 0.95,
         color: colorScheme.onSurface.withOpacity(0.55),
@@ -446,7 +444,7 @@ class _DocsToolCard extends StatelessWidget {
                           : const Color(0xFFFEF3C7),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Icon(icon, size: 22, color: _amber),
+                    child: Icon(icon, size: 22, color: QalamDesign.accentText(context)),
                   ),
                   const Spacer(),
                   Icon(

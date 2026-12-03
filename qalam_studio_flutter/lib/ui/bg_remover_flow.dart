@@ -100,6 +100,22 @@ class BgRemoverFlow extends StatefulWidget {
 class _BgRemoverFlowState extends State<BgRemoverFlow> {
   bool _showOriginal = false;
 
+  /// Guards 'Use this photo' / 'Save to My stickers' against a fast
+  /// double-tap firing the action twice.
+  bool _actionBusy = false;
+
+  void _usePhoto(Uint8List bytes) {
+    if (_actionBusy) return;
+    setState(() => _actionBusy = true);
+    widget.onUse(bytes);
+  }
+
+  void _saveSticker(Uint8List bytes) {
+    if (_actionBusy) return;
+    setState(() => _actionBusy = true);
+    widget.onSaveSticker(bytes);
+  }
+
   bool get _isDark => Theme.of(context).brightness == Brightness.dark;
 
   Color get _amber =>
@@ -301,9 +317,9 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
                   CustomPaint(
                     painter: _CheckerboardPainter(
                       light: _isDark
-                          ? const Color(0xFF262B36)
+                          ? const Color(0xFF292524)
                           : const Color(0xFFE7E2D8),
-                      dark: _isDark ? const Color(0xFF1E222B) : Colors.white,
+                      dark: _isDark ? const Color(0xFF1C1917) : Colors.white,
                     ),
                   ),
                   Center(
@@ -389,11 +405,11 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
           )
         else
           const SizedBox.shrink(),
-        const SizedBox(height: 12),
+        if (finishBuilder != null) const SizedBox(height: 12),
         SizedBox(
           width: double.infinity,
           child: FilledButton(
-            onPressed: () => widget.onUse(resultBytes),
+            onPressed: _actionBusy ? null : () => _usePhoto(resultBytes),
             style: FilledButton.styleFrom(
               minimumSize: const Size(double.infinity, 48),
               padding: const EdgeInsets.symmetric(vertical: 13),
@@ -411,7 +427,8 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
         SizedBox(
           width: double.infinity,
           child: OutlinedButton.icon(
-            onPressed: () => widget.onSaveSticker(resultBytes),
+            onPressed:
+                _actionBusy ? null : () => _saveSticker(resultBytes),
             icon: const Icon(Icons.celebration_outlined, size: 18),
             label: const Text(
               'Save to My stickers',

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../online/qalamix_api.dart';
+import 'design_system.dart';
 import 'motion.dart';
 import 'template_data.dart';
 
@@ -88,8 +89,9 @@ List<QalamixRemoteTemplate> qalamixFilterRemoteTemplates(
   return templates.where((template) {
     final matchesCategory =
         category == 'All' || template.category == category;
-    final matchesQuery =
-        q.isEmpty || template.name.toLowerCase().contains(q);
+    final matchesQuery = q.isEmpty ||
+        template.name.toLowerCase().contains(q) ||
+        template.category.toLowerCase().contains(q);
     return matchesCategory && matchesQuery;
   }).toList();
 }
@@ -185,10 +187,21 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
               ),
             ),
             onChanged: (value) => setState(() => _query = value),
+            trailing: [
+              if (_query.isNotEmpty)
+                IconButton(
+                  icon: const Icon(Icons.clear_rounded, size: 20),
+                  tooltip: 'Clear search',
+                  onPressed: () {
+                    _searchController.clear();
+                    setState(() => _query = '');
+                  },
+                ),
+            ],
           ),
           const SizedBox(height: 16),
           SizedBox(
-            height: 40,
+            height: 48,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: _effectiveCategories.length,
@@ -201,6 +214,10 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
                   selected: selected,
                   onSelected: (_) =>
                       setState(() => _selectedCategory = category),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
                   selectedColor: _amber.withOpacity(0.2),
                   backgroundColor: colorScheme.surface,
                   side: BorderSide(
@@ -293,10 +310,10 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
               ),
               child: Text(
                 '${remote.length} templates',
-                style: const TextStyle(
-                  fontSize: 11,
+                style: TextStyle(
+                  fontSize: 12,
                   fontWeight: FontWeight.w800,
-                  color: Color(0xFF92400E),
+                  color: QalamDesign.accentText(context),
                 ),
               ),
             ),
@@ -526,7 +543,7 @@ class _TemplateCard extends StatelessWidget {
                 child: Text(
                   template.size,
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: colorScheme.onSurfaceVariant,
                   ),
@@ -627,10 +644,12 @@ class _RemoteTemplateCard extends StatelessWidget {
                           ),
                           child: Text(
                             template.isPremium ? 'PRO' : 'FREE',
-                            style: const TextStyle(
-                              fontSize: 10,
+                            style: TextStyle(
+                              fontSize: 12,
                               fontWeight: FontWeight.w800,
-                              color: Colors.white,
+                              color: locked
+                                  ? Colors.white
+                                  : QalamDesign.ink,
                             ),
                           ),
                         ),
@@ -660,7 +679,7 @@ class _RemoteTemplateCard extends StatelessWidget {
                 child: Text(
                   template.category,
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: colorScheme.onSurfaceVariant,
                   ),

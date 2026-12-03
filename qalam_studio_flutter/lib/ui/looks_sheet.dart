@@ -83,6 +83,7 @@ import '../engine/filter_matrix.dart';
 import '../models/design_project.dart';
 import 'adjust_panel.dart';
 import 'compare_overlay.dart';
+import 'design_system.dart';
 import 'enhance_panel.dart';
 import 'motion.dart';
 
@@ -114,7 +115,7 @@ class LookPreset {
 
   final String name;
 
-  /// 'Warm' | 'Cool' | 'B&W' | 'Vintage' | 'Film' ('All' = no filter).
+  /// 'Warm' | 'B&W' | 'Vintage' | 'Film' ('All' = no filter).
   final String category;
 
   final FilterSettings settings;
@@ -231,7 +232,6 @@ class LookPreset {
 const List<String> lookCategories = <String>[
   'All',
   'Warm',
-  'Cool',
   'B&W',
   'Vintage',
   'Film',
@@ -558,12 +558,12 @@ class _LooksSheetState extends State<LooksSheet> {
                   ),
                   TextButton(
                     onPressed: _reset,
-                    child: const Text(
+                    child: Text(
                       '↺ Reset',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
-                        color: _amberDark,
+                        color: QalamDesign.accentText(context),
                       ),
                     ),
                   ),
@@ -590,7 +590,7 @@ class _LooksSheetState extends State<LooksSheet> {
                     'Previews are approximations, not Enhance engine runs. '
                     'Apply runs the real Enhance.',
                     style: TextStyle(
-                      fontSize: 11,
+                      fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: colors.onSurfaceVariant,
                       height: 1.35,
@@ -644,7 +644,7 @@ class _LooksSheetState extends State<LooksSheet> {
                       'Hold to see the original photo',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: colors.onSurfaceVariant,
                       ),
@@ -801,9 +801,9 @@ class _LooksSheetState extends State<LooksSheet> {
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: 11,
+                      fontSize: 12,
                       fontWeight: FontWeight.w800,
-                      color: selected ? _amberDark : colors.onSurface,
+                      color: selected ? QalamDesign.accentText(context) : colors.onSurface,
                     ),
                   ),
                 ),
@@ -926,9 +926,11 @@ class _LooksSheetState extends State<LooksSheet> {
           Text(
             '${_enhanceModeLabel(mode)} • Preview',
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: FontWeight.w800,
-              color: selected ? _amberDark : colors.onSurfaceVariant,
+              color: selected
+                            ? QalamDesign.accentText(context)
+                            : colors.onSurfaceVariant,
             ),
           ),
         ],
@@ -987,7 +989,7 @@ class _LooksSheetState extends State<LooksSheet> {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w800,
-                color: changed ? _amberDark : colors.onSurface,
+                color: changed ? QalamDesign.accentText(context) : colors.onSurface,
               ),
             ),
           ),
