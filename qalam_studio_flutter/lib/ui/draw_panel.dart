@@ -33,6 +33,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
 import 'draw_strokes.dart';
 
 export 'draw_strokes.dart' show DrawStrokesPainter, StoredDrawStrokes, Stroke;
@@ -199,7 +200,7 @@ class _DrawPanelState extends State<DrawPanel> {
                   fontFamily: 'PlusJakartaSans',
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: Colors.red,
+                  color: Color(0xFFB91C1C),
                 ),
               ),
             ),
@@ -271,14 +272,14 @@ class _DrawPanelState extends State<DrawPanel> {
                       ),
                     ),
                     if (_strokes.isEmpty && _currentPoints.isEmpty)
-                      const Center(
+                      Center(
                         child: Text(
                           'Draw with your finger',
                           style: TextStyle(
                             fontFamily: 'PlusJakartaSans',
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
-                            color: Colors.black45,
+                            color: QalamDesign.muted(context),
                           ),
                         ),
                       ),
@@ -348,13 +349,13 @@ class _DrawPanelState extends State<DrawPanel> {
           ],
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           'Strokes are saved with the project and drawn onto the export — '
           'they no longer vanish on save.',
           style: TextStyle(
             fontFamily: 'PlusJakartaSans',
             fontSize: 11,
-            color: Colors.black54,
+            color: QalamDesign.muted(context),
           ),
         ),
         const SizedBox(height: 12),

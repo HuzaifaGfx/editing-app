@@ -84,6 +84,7 @@ import '../engine/filter_matrix.dart';
 import '../models/design_project.dart';
 import 'adjust_panel.dart';
 import 'compare_overlay.dart';
+import 'design_system.dart';
 import 'enhance_panel.dart';
 import 'motion.dart';
 
@@ -559,12 +560,12 @@ class _LooksSheetState extends State<LooksSheet> {
                   ),
                   TextButton(
                     onPressed: _reset,
-                    child: const Text(
+                    child: Text(
                       '↺ Reset',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
-                        color: _amberDark,
+                        color: QalamDesign.accentText(context),
                       ),
                     ),
                   ),
@@ -804,7 +805,9 @@ class _LooksSheetState extends State<LooksSheet> {
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
-                      color: selected ? _amberDark : colors.onSurface,
+                      color: selected
+                          ? QalamDesign.accentText(context)
+                          : colors.onSurface,
                     ),
                   ),
                 ),
@@ -929,7 +932,9 @@ class _LooksSheetState extends State<LooksSheet> {
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w800,
-              color: selected ? _amberDark : colors.onSurfaceVariant,
+              color: selected
+                  ? QalamDesign.accentText(context)
+                  : colors.onSurfaceVariant,
             ),
           ),
         ],
@@ -988,7 +993,9 @@ class _LooksSheetState extends State<LooksSheet> {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w800,
-                color: changed ? _amberDark : colors.onSurface,
+                color: changed
+                    ? QalamDesign.accentText(context)
+                    : colors.onSurface,
               ),
             ),
           ),

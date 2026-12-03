@@ -25,6 +25,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'design_system.dart';
+
 const Color _amber = Color(0xFFF59E0B);
 
 /// One collage cell: the picked photo plus its rect as fractions (0..1) of
@@ -200,18 +202,22 @@ class _CollageScreenState extends State<CollageScreen> {
   Widget _cellContent(int index) {
     final path = _photos[index];
     if (path == null) {
-      return const Column(
+      return Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.add, size: 26, color: Colors.black45),
-          SizedBox(height: 2),
+          Icon(
+            Icons.add,
+            size: 26,
+            color: QalamDesign.muted(context),
+          ),
+          const SizedBox(height: 2),
           Text(
             'Tap to add',
             style: TextStyle(
               fontFamily: 'PlusJakartaSans',
-              fontSize: 10,
+              fontSize: 12,
               fontWeight: FontWeight.w700,
-              color: Colors.black45,
+              color: QalamDesign.muted(context),
             ),
           ),
         ],
@@ -248,7 +254,7 @@ class _CollageScreenState extends State<CollageScreen> {
       aspectRatio: _aspect,
       child: Container(
         decoration: BoxDecoration(
-          color: Colors.black.withOpacity(0.05),
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(16),
         ),
         padding: EdgeInsets.all(_gap),
@@ -269,13 +275,13 @@ class _CollageScreenState extends State<CollageScreen> {
                   borderRadius: BorderRadius.circular(12),
                   border: _photos[index] == null
                       ? Border.all(
-                          color: Colors.black38,
+                          color: Theme.of(context).colorScheme.outlineVariant,
                           style: BorderStyle.solid,
                           width: 1.5,
                         )
                       : null,
                   color: _photos[index] == null
-                      ? Colors.black.withOpacity(0.04)
+                      ? Theme.of(context).colorScheme.surfaceContainerHighest
                       : null,
                 ),
                 clipBehavior: Clip.antiAlias,
@@ -296,7 +302,7 @@ class _CollageScreenState extends State<CollageScreen> {
           final size = Size(constraints.maxWidth, constraints.maxHeight);
           return Container(
             decoration: BoxDecoration(
-              color: Colors.black.withOpacity(0.05),
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
               borderRadius: BorderRadius.circular(16),
             ),
             child: Stack(
@@ -333,7 +339,7 @@ class _CollageScreenState extends State<CollageScreen> {
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(color: _amber, width: 1.5),
                           color: _photos[i] == null
-                              ? Colors.white.withOpacity(0.7)
+                              ? Theme.of(context).colorScheme.surfaceContainerHighest
                               : null,
                         ),
                         clipBehavior: Clip.antiAlias,
@@ -362,7 +368,13 @@ class _CollageScreenState extends State<CollageScreen> {
       selected: selected,
       onSelected: (_) => onTap(),
       selectedColor: _amber.withOpacity(0.18),
-      labelStyle: TextStyle(color: selected ? const Color(0xFF92400E) : null),
+      // Unselected used to be null, which rendered white-on-white
+      // in light theme.
+      labelStyle: TextStyle(
+        color: selected
+            ? QalamDesign.accentText(context)
+            : QalamDesign.muted(context),
+      ),
     );
   }
 
@@ -390,7 +402,6 @@ class _CollageScreenState extends State<CollageScreen> {
               style: TextStyle(
                 fontFamily: 'PlusJakartaSans',
                 fontWeight: FontWeight.w800,
-                color: _amber,
               ),
             ),
           ),
@@ -399,13 +410,13 @@ class _CollageScreenState extends State<CollageScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          const Text(
+          Text(
             'Layout',
             style: TextStyle(
               fontFamily: 'PlusJakartaSans',
               fontSize: 12,
               fontWeight: FontWeight.w800,
-              color: Colors.black54,
+              color: QalamDesign.muted(context),
             ),
           ),
           const SizedBox(height: 8),
@@ -426,26 +437,26 @@ class _CollageScreenState extends State<CollageScreen> {
           else
             _gridPreview(),
           if (_layout == CollageLayout.freestyle)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
               child: Text(
                 'Freestyle: drag a cell to move it. Tap a cell to add a photo.',
                 style: TextStyle(
                   fontFamily: 'PlusJakartaSans',
-                  fontSize: 11,
-                  color: Colors.black54,
+                  fontSize: 12,
+                  color: QalamDesign.muted(context),
                 ),
               ),
             )
           else
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
               child: Text(
                 'Each cell becomes a layer in the Layers panel.',
                 style: TextStyle(
                   fontFamily: 'PlusJakartaSans',
-                  fontSize: 11,
-                  color: Colors.black54,
+                  fontSize: 12,
+                  color: QalamDesign.muted(context),
                 ),
               ),
             ),

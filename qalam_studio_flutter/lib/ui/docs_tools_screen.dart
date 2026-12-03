@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
 import 'motion.dart';
 
 const _amber = Color(0xFFF59E0B);
@@ -94,13 +95,10 @@ class QalamixDocsToolsScreen extends StatelessWidget {
                   ),
                 ),
                 alignment: Alignment.center,
-                child: const Text(
-                  'H',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                  ),
+                child: const Icon(
+                  Icons.person_rounded,
+                  size: 20,
+                  color: Color(0xFF1C1917),
                 ),
               ),
             ],
@@ -155,11 +153,11 @@ class QalamixDocsToolsScreen extends StatelessWidget {
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: const Text(
-                    '★ PRO Rs 299',
+                    'PRO Rs 299',
                     style: TextStyle(
-                      fontSize: 10,
+                      fontSize: 12,
                       fontWeight: FontWeight.w800,
-                      color: Colors.white,
+                      color: Color(0xFF1C1917),
                     ),
                   ),
                 ),
@@ -446,7 +444,8 @@ class _DocsToolCard extends StatelessWidget {
                           : const Color(0xFFFEF3C7),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Icon(icon, size: 22, color: _amber),
+                    child: Icon(icon,
+                        size: 22, color: QalamDesign.accentText(context)),
                   ),
                   const Spacer(),
                   Icon(

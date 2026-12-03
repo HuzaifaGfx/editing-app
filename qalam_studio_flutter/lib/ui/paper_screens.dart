@@ -313,7 +313,8 @@ class _EmptyPapers extends StatelessWidget {
       padding: const EdgeInsets.all(24),
       children: [
         const SizedBox(height: 48),
-        const Icon(Icons.description_outlined, size: 64, color: QalamDesign.accent),
+        Icon(Icons.description_outlined,
+            size: 64, color: QalamDesign.accentText(context)),
         const SizedBox(height: 16),
         const Text(
           'No papers yet — make your first paper',
@@ -370,7 +371,8 @@ class _NoSearchResults extends StatelessWidget {
       padding: const EdgeInsets.all(24),
       children: [
         const SizedBox(height: 48),
-        const Icon(Icons.search_off_outlined, size: 64, color: QalamDesign.accent),
+        Icon(Icons.search_off_outlined,
+            size: 64, color: QalamDesign.accentText(context)),
         const SizedBox(height: 16),
         const Text(
           'No papers match your search',

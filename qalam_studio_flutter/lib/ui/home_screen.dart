@@ -705,7 +705,7 @@ class _HeroTile extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [Color(0xFFD97706), Color(0xFFEA580C)],
+              colors: [Color(0xFF92400E), Color(0xFF7C2D12)],
             ),
           ),
           child: Column(
@@ -751,12 +751,12 @@ class _HeroTile extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              Text(
+              const Text(
                 'One tap — background removed',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
-                  color: Colors.white.withOpacity(0.85),
+                  color: Colors.white,
                 ),
               ),
             ],
@@ -1091,7 +1091,7 @@ class _AvatarCircle extends StatelessWidget {
         style: const TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w800,
-          color: Colors.white,
+          color: QalamDesign.ink,
         ),
       ),
     );

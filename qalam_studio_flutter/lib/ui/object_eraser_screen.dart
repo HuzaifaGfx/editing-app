@@ -25,6 +25,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
+
 /// Object eraser editor (UI shell). The model plugs in on 3 Dec via
 /// [onMaskDone].
 class ObjectEraserScreen extends StatefulWidget {
@@ -95,13 +97,11 @@ class _ObjectEraserScreenState extends State<ObjectEraserScreen> {
   Color get _amber =>
       _isDark ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B);
 
-  Color get _cardBg => _isDark ? const Color(0xFF1E222B) : Colors.white;
+  Color get _cardBg => Theme.of(context).colorScheme.surface;
 
-  Color get _borderColor =>
-      _isDark ? const Color(0xFF2C313C) : const Color(0xFFE7E2D8);
+  Color get _borderColor => Theme.of(context).colorScheme.outlineVariant;
 
-  Color get _subColor =>
-      _isDark ? const Color(0xFF94A3B8) : const Color(0xFF57534E);
+  Color get _subColor => Theme.of(context).colorScheme.onSurfaceVariant;
 
   int get _maskPointCount {
     var count = _currentStroke.length;
@@ -368,7 +368,7 @@ class _ObjectEraserScreenState extends State<ObjectEraserScreen> {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
-                  color: _amber,
+                  color: QalamDesign.accentText(context),
                 ),
               ),
             ],
@@ -478,7 +478,8 @@ class _ObjectEraserScreenState extends State<ObjectEraserScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Icon(Icons.cloud_download_outlined, size: 20, color: _amber),
+          Icon(Icons.cloud_download_outlined,
+              size: 20, color: QalamDesign.accentText(context)),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -505,7 +506,7 @@ class _ObjectEraserScreenState extends State<ObjectEraserScreen> {
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
-                        color: _amber,
+                        color: QalamDesign.accentText(context),
                       ),
                     ),
                   ),

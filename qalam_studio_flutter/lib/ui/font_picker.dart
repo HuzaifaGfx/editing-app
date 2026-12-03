@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
 import 'flag_store.dart';
 
 const _amber = Color(0xFFF59E0B);
-const _amberDark = Color(0xFFB45309);
 
 /// Real Urdu preview text shown in every Urdu font row (mockup ⑫).
 const String kUrduFontPreview = 'قلمکس — ڈیزائن آسان';
@@ -529,8 +529,8 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
                     const SizedBox(height: 12),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.file_download_outlined,
-                          color: _amberDark),
+                      leading: Icon(Icons.file_download_outlined,
+                          color: QalamDesign.accentText(context)),
                       title: const Text('Install more fonts (.TTF)',
                           style: TextStyle(
                               fontSize: 13, fontWeight: FontWeight.w700)),

@@ -183,7 +183,7 @@ class TemplateTeaserCard extends StatelessWidget {
               style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w800,
-                color: Colors.white,
+                color: QalamDesign.ink,
               ),
             ),
             const SizedBox(height: 4),
@@ -194,7 +194,7 @@ class TemplateTeaserCard extends StatelessWidget {
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: Colors.white.withOpacity(0.92),
+                color: QalamDesign.ink,
               ),
             ),
           ],

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../online/qalamix_api.dart';
+import 'design_system.dart';
 import 'motion.dart';
 import 'template_data.dart';
 
@@ -427,6 +428,12 @@ class _TemplateCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final mid = Color.lerp(template.base, template.accent, 0.5)!;
+    // White Urdu text is unreadable on the light end of some gradients
+    // (birthday-card pink, motivational teal, bright amber): use ink
+    // when the gradient's light end is bright.
+    final urduColor = template.accent.computeLuminance() > 0.5
+        ? QalamDesign.ink
+        : Colors.white;
     final urduWord = template.urduWord;
     return Material(
       color: Colors.transparent,
@@ -491,11 +498,11 @@ class _TemplateCard extends StatelessWidget {
                               textAlign: TextAlign.center,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontFamily: 'NotoNastaliqUrdu',
                                 fontSize: 20,
                                 fontWeight: FontWeight.w700,
-                                color: Colors.white,
+                                color: urduColor,
                                 height: 2.0,
                               ),
                             ),
@@ -627,10 +634,12 @@ class _RemoteTemplateCard extends StatelessWidget {
                           ),
                           child: Text(
                             template.isPremium ? 'PRO' : 'FREE',
-                            style: const TextStyle(
-                              fontSize: 10,
+                            style: TextStyle(
+                              fontSize: 12,
                               fontWeight: FontWeight.w800,
-                              color: Colors.white,
+                              color: locked
+                                  ? Colors.white
+                                  : QalamDesign.ink,
                             ),
                           ),
                         ),

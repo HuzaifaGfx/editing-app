@@ -435,10 +435,19 @@ class _AiChatScreenState extends State<AiChatScreen> {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFFF59E0B),
-              foregroundColor: Colors.white,
+              // Ink on amber (not white): the app theme's onPrimary is
+              // ink, and white-on-amber is only ~2:1.
+              foregroundColor: const Color(0xFF1C1917),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
+              // Same trap as the composer send button (see
+              // _buildInputRow): the app theme's filledButtonTheme
+              // minimumSize is Size.fromHeight(48) = infinite width.
+              // Dialog actions lay out in a row, so this button must
+              // declare its own finite size or it gets an invalid
+              // infinite-width constraint.
+              minimumSize: const Size(64, 48),
             ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Run',
@@ -477,6 +486,9 @@ class _AiChatScreenState extends State<AiChatScreen> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
+              // Finite size: see the 'Run' button above — the theme's
+              // filledButtonTheme minimumSize is an infinite width.
+              minimumSize: const Size(64, 48),
             ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Clear',
@@ -512,20 +524,26 @@ class _AiChatScreenState extends State<AiChatScreen> {
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                 ),
               ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                 child: Text(
                   'Tap a question to see its answer.',
-                  style: TextStyle(fontSize: 13, color: Colors.grey),
+                  style: TextStyle(
+                      fontSize: 13,
+                      color:
+                          Theme.of(ctx).colorScheme.onSurfaceVariant),
                 ),
               ),
               Expanded(
                 child: _faqs.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Text(
                           'No FAQs yet. Check your connection and reopen.',
                           textAlign: TextAlign.center,
-                          style: TextStyle(color: Colors.grey),
+                          style: TextStyle(
+                              color: Theme.of(ctx)
+                                  .colorScheme
+                                  .onSurfaceVariant),
                         ),
                       )
                     : ListView.separated(
@@ -541,9 +559,11 @@ class _AiChatScreenState extends State<AiChatScreen> {
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                            trailing: const Icon(
+                            trailing: Icon(
                               Icons.chevron_right_rounded,
-                              color: Colors.grey,
+                              color: Theme.of(c)
+                                  .colorScheme
+                                  .onSurfaceVariant,
                             ),
                             onTap: () {
                               Navigator.of(ctx).pop();
@@ -709,7 +729,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
     final textColor = message.isError
         ? const Color(0xFF991B1B)
         : isUser
-            ? Colors.white
+            ? const Color(0xFF1C1917)
             : colorScheme.onSurface;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
@@ -742,12 +762,12 @@ class _AiChatScreenState extends State<AiChatScreen> {
                 isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
             children: [
               if (isTool)
-                const Padding(
-                  padding: EdgeInsets.only(right: 8),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
                   child: Icon(
                     Icons.build_rounded,
                     size: 16,
-                    color: Colors.grey,
+                    color: colorScheme.onSurfaceVariant,
                   ),
                 ),
               Flexible(
@@ -812,9 +832,22 @@ class _AiChatScreenState extends State<AiChatScreen> {
             FilledButton(
               style: FilledButton.styleFrom(
                 backgroundColor: const Color(0xFFF59E0B),
-                foregroundColor: Colors.white,
+                // Ink on amber (not white): matches the app theme's
+                // onPrimary and reads far better at small sizes.
+                foregroundColor: const Color(0xFF1C1917),
                 shape: const CircleBorder(),
                 padding: const EdgeInsets.all(12),
+                // The app theme's filledButtonTheme sets
+                // minimumSize: Size.fromHeight(48) — i.e. an INFINITE
+                // minimum width (the standard "full-width button"
+                // idiom). This circular send button lives in a Row, so
+                // it must declare its own finite size: without this,
+                // the button got BoxConstraints(w=Infinity, 48<=h) —
+                // a debug assert, and in release a degenerate layout
+                // (button paints nothing, the text field is squeezed
+                // to zero width and balloons to maxLines tall).
+                // See test/ai_chat_composer_test.dart.
+                minimumSize: const Size(48, 48),
               ),
               onPressed:
                   (_loggedIn && !_sending) ? _sendMessage : null,

@@ -159,7 +159,9 @@ class StylesPanel extends StatelessWidget {
                   fontWeight: FontWeight.w800,
                 ),
               ),
-              style: TextButton.styleFrom(foregroundColor: _amber),
+              style: TextButton.styleFrom(
+                foregroundColor: QalamDesign.accentText(context),
+              ),
             ),
           ],
         ),
@@ -186,7 +188,9 @@ class StylesPanel extends StatelessWidget {
                   color: Colors.black.withOpacity(0.03),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: selected ? _amber : Colors.black12,
+                    color: selected
+                        ? _amber
+                        : Theme.of(context).colorScheme.outlineVariant,
                     width: selected ? 2 : 1,
                   ),
                 ),
@@ -218,7 +222,11 @@ class StylesPanel extends StatelessWidget {
                             decoration: BoxDecoration(
                               color: color,
                               shape: BoxShape.circle,
-                              border: Border.all(color: Colors.black12),
+                              border: Border.all(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .outlineVariant,
+                              ),
                             ),
                           ),
                       ],

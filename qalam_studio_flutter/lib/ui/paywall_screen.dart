@@ -4,7 +4,6 @@ import 'design_system.dart';
 import 'flag_store.dart';
 
 const _amber = Color(0xFFF59E0B);
-const _amberDark = Color(0xFFB45309);
 
 /// Pro paywall — mockup screen ⑱.
 ///
@@ -151,7 +150,7 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 8, vertical: 3),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF059669),
+                                color: const Color(0xFF047857),
                                 borderRadius: BorderRadius.circular(999),
                               ),
                               child: Text(
@@ -253,7 +252,12 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
       child: Row(
         children: [
           Icon(icon,
-              size: 18, color: free ? const Color(0xFF059669) : _amberDark),
+              size: 18,
+              color: free
+                  ? (Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFF4ADE80)
+                      : const Color(0xFF047857))
+                  : QalamDesign.accentText(context)),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -265,12 +269,14 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
             ),
           ),
           if (free)
-            const Text(
+            Text(
               'Free forever',
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
-                color: Color(0xFF059669),
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0xFF4ADE80)
+                    : const Color(0xFF047857),
               ),
             ),
         ],
@@ -283,17 +289,17 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
     final colorScheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text.rich(
+        title: Text.rich(
           TextSpan(
             children: [
-              TextSpan(text: 'Qalamix '),
+              const TextSpan(text: 'Qalamix '),
               TextSpan(
                 text: 'PRO 👑',
-                style: TextStyle(color: _amberDark),
+                style: TextStyle(color: QalamDesign.accentText(context)),
               ),
             ],
           ),
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
         ),
         leading: IconButton(
           icon: const Icon(Icons.close_rounded),

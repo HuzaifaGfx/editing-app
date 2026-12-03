@@ -218,13 +218,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Color get _amber =>
       _isDark ? QalamDesign.accentDark : QalamDesign.accent;
 
-  Color get _cardBg => _isDark ? const Color(0xFF1E222B) : Colors.white;
+  Color get _cardBg => Theme.of(context).colorScheme.surface;
 
-  Color get _borderColor =>
-      _isDark ? const Color(0xFF2C313C) : const Color(0xFFE7E2D8);
+  Color get _borderColor => Theme.of(context).colorScheme.outlineVariant;
 
-  Color get _subColor =>
-      _isDark ? const Color(0xFF94A3B8) : const Color(0xFF57534E);
+  Color get _subColor => Theme.of(context).colorScheme.onSurfaceVariant;
 
   Color get _tintBg =>
       _isDark ? const Color(0xFF262B36) : const Color(0xFFF3F0E9);
@@ -365,7 +363,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
-                      color: _amber,
+                      color: QalamDesign.accentText(context),
                     ),
                   ),
                 ],
@@ -720,7 +718,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: _amber,
+                    color: QalamDesign.accentText(context),
                   ),
                 ),
               ),
@@ -743,7 +741,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         color: _amber.withOpacity(0.16),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Icon(icon, size: 18, color: _amber),
+      child: Icon(icon, size: 18, color: QalamDesign.accentText(context)),
     );
   }
 }
