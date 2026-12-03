@@ -15,11 +15,15 @@
 ///   stickers when the server list is empty.
 /// * Downloaded template / sticker files are cached under
 ///   `<docs>/qalamix_online/` — app-private storage, never the
-///   gallery or Downloads, and never shared out of the app. This is
+///   gallery or Downloads, and never shared out of the app. Template
+///   files are additionally stored XOR-obfuscated (see
+///   [qalamixObfuscateBytes]) under non-obvious names with no
+///   extension, and de-obfuscated only in memory when used. This is
 ///   the template-protection rule (3 Dec): a premium template reaches
-///   only a logged-in premium user, over an authenticated download,
-///   and stays inside private storage. (No protection is absolute —
-///   a screenshot is always possible — but extraction is made hard.)
+///   only a logged-in premium user, over a short-lived signed link,
+///   and stays inside private storage, obfuscated. (No protection is
+///   absolute — a screenshot is always possible — but extraction of
+///   the files themselves is made as hard as reasonably possible.)
 ///   On logout the downloaded files are deleted; they re-download
 ///   after the next login.
 ///
@@ -49,6 +53,38 @@ const String _stickersCacheFile = 'qalamix_online_stickers.json';
 /// File-name safe version of a server id (cache file names).
 String qalamixSafeId(String id) =>
     id.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+
+/// Obfuscation for downloaded template files (premium-template
+/// protection, 3 Dec).
+///
+/// Template files are stored XOR-obfuscated with a per-template key
+/// (a fixed salt + the template id), under a non-obvious name with no
+/// extension, in app-private storage. De-obfuscation happens only in
+/// memory when the file is used ([QalamixSession.readTemplateBytes]).
+/// This is obfuscation, not encryption: it stops casual copying and
+/// extraction of the catalog files, not a determined reverse-engineer
+/// holding the app binary — and nothing stops a screenshot. The
+/// signed download link itself is never stored, logged or shared,
+/// only the downloaded bytes. See the PR description for the honest
+/// caveat in full.
+const String _qalamixObfuscationSalt = 'qalamix-online-v1';
+
+List<int> _qalamixXor(List<int> bytes, String templateId) {
+  final key = utf8.encode('$_qalamixObfuscationSalt:$templateId');
+  final out = List<int>.filled(bytes.length, 0);
+  for (var i = 0; i < bytes.length; i++) {
+    out[i] = bytes[i] ^ key[i % key.length];
+  }
+  return out;
+}
+
+/// Obfuscates template bytes before writing them to disk.
+List<int> qalamixObfuscateBytes(List<int> bytes, String templateId) =>
+    _qalamixXor(bytes, templateId);
+
+/// Reverses [qalamixObfuscateBytes] in memory (XOR is symmetric).
+List<int> qalamixDeobfuscateBytes(List<int> bytes, String templateId) =>
+    _qalamixXor(bytes, templateId);
 
 class QalamixSession {
   QalamixSession._({QalamixApi? api}) : _api = api ?? QalamixApi();
@@ -276,15 +312,39 @@ class QalamixSession {
   /// Free templates download straight from `fileUrl`; premium ones
   /// go through the signed-URL flow (GET `fileUrl` with the user's
   /// Bearer token, then GET the signed link with no auth). The file
-  /// lands in app-private storage and is never shared or exported.
+  /// lands in app-private storage, XOR-obfuscated (see
+  /// [qalamixObfuscateBytes]) under a non-obvious name with no
+  /// extension — the bytes on disk are never the plain template file
+  /// — and is never shared, exported or saved to the gallery.
+  ///
+  /// Premium gate, enforced in the download flow itself (not just
+  /// the UI): a premium template is never served — from cache or
+  /// network — to a non-premium session, not even a copy downloaded
+  /// while premium was active. The API enforces the same check
+  /// server-side (403 without a premium token).
   Future<File> downloadTemplateFile(QalamixRemoteTemplate template) async {
+    if (template.isPremium && !isPremium) {
+      throw const QalamixApiException(
+        'This template needs Qalamix PRO.',
+      );
+    }
     final cached = await cachedTemplateFile(template);
     if (cached != null) return cached;
     final bytes = await _api.downloadTemplate(template, token: _token);
     final dir = await _onlineDir('templates');
     final file = File(p.join(dir.path, qalamixSafeId(template.id)));
-    await file.writeAsBytes(bytes);
+    await file.writeAsBytes(qalamixObfuscateBytes(bytes, template.id));
     return file;
+  }
+
+  /// Reads a downloaded template's bytes, de-obfuscated in memory.
+  /// Downloads first when not cached yet (the same premium gate
+  /// applies). The plain bytes only ever exist in memory — this
+  /// method never writes them back to disk.
+  Future<List<int>> readTemplateBytes(QalamixRemoteTemplate template) async {
+    final file = await downloadTemplateFile(template);
+    final stored = await file.readAsBytes();
+    return qalamixDeobfuscateBytes(stored, template.id);
   }
 
   /// File a downloaded sticker is cached under, if present.

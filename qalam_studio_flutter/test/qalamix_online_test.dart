@@ -12,6 +12,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qalam_studio/online/qalamix_api.dart';
 import 'package:qalam_studio/online/qalamix_session.dart';
+import 'package:qalam_studio/ui/templates_screen.dart';
 
 /// Fake transport: canned (status, body/bytes) per method + URL, and
 /// a log of the headers each call carried (so tests can assert the
@@ -390,6 +391,134 @@ void main() {
       expect(qalamixSafeId('a/b?c=d&e'), 'a_b_c_d_e');
       expect(qalamixSafeId('126af3a9-0801-402d-b58a-114843bd4eb3'),
           '126af3a9-0801-402d-b58a-114843bd4eb3');
+    });
+  });
+
+  group('template file obfuscation', () {
+    test('round-trips and actually changes the bytes', () {
+      const original = <int>[0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 250, 0, 17];
+      final stored = qalamixObfuscateBytes(original, 'tpl-1');
+      expect(stored, isNot(original));
+      expect(qalamixDeobfuscateBytes(stored, 'tpl-1'), original);
+    });
+
+    test('different template ids obfuscate differently', () {
+      // 40 bytes: long enough that the key cycles past the shared
+      // salt and reaches the template-id part of the key.
+      const original = <int>[
+        10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140,
+        150, 160, 170, 180, 190, 200, 210, 220, 230, 240, 250, 10,
+        20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150,
+      ];
+      expect(
+        qalamixObfuscateBytes(original, 'tpl-a'),
+        isNot(qalamixObfuscateBytes(original, 'tpl-b')),
+      );
+    });
+
+    test('wrong id does not restore the bytes', () {
+      const original = <int>[
+        10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140,
+        150, 160, 170, 180, 190, 200, 210, 220, 230, 240, 250, 10,
+        20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150,
+      ];
+      final stored = qalamixObfuscateBytes(original, 'tpl-a');
+      expect(qalamixDeobfuscateBytes(stored, 'tpl-b'), isNot(original));
+    });
+
+    test('empty input stays empty', () {
+      expect(qalamixObfuscateBytes(<int>[], 'tpl-1'), <int>[]);
+    });
+  });
+
+  group('qalamixFilterRemoteTemplates', () {
+    const catalog = <QalamixRemoteTemplate>[
+      QalamixRemoteTemplate(
+        id: 't1',
+        name: 'Simple Birthday Card',
+        category: 'Birthday',
+        isPremium: false,
+        enabled: true,
+      ),
+      QalamixRemoteTemplate(
+        id: 't2',
+        name: 'Wedding Invitation Gold',
+        category: 'Wedding',
+        isPremium: true,
+        enabled: true,
+      ),
+      QalamixRemoteTemplate(
+        id: 't3',
+        name: 'Eid Mubarak Poster',
+        category: 'Festive',
+        isPremium: false,
+        enabled: true,
+      ),
+    ];
+
+    test('All + empty query returns the whole catalog', () {
+      expect(qalamixFilterRemoteTemplates(catalog, '', 'All'), catalog);
+    });
+
+    test('category narrows to that category only', () {
+      final found = qalamixFilterRemoteTemplates(catalog, '', 'Wedding');
+      expect(found.map((t) => t.id), ['t2']);
+    });
+
+    test('query matches case-insensitively on the name', () {
+      final found = qalamixFilterRemoteTemplates(catalog, 'BIRTHDAY', 'All');
+      expect(found.map((t) => t.id), ['t1']);
+    });
+
+    test('query and category combine', () {
+      expect(
+        qalamixFilterRemoteTemplates(catalog, 'poster', 'Festive')
+            .map((t) => t.id),
+        ['t3'],
+      );
+      expect(
+        qalamixFilterRemoteTemplates(catalog, 'poster', 'Birthday'),
+        isEmpty,
+      );
+    });
+
+    test('unknown category matches nothing', () {
+      expect(
+        qalamixFilterRemoteTemplates(catalog, '', 'No Such Category'),
+        isEmpty,
+      );
+    });
+  });
+
+  group('QalamixSession premium download gate', () {
+    test('premium download is refused before any network or disk use',
+        () async {
+      final transport = FakeTransport();
+      final session =
+          QalamixSession.testInstance(QalamixApi(transport: transport));
+      expect(session.isPremium, isFalse);
+      const premium = QalamixRemoteTemplate(
+        id: 't-premium',
+        name: 'Wedding Invitation Gold',
+        category: 'Wedding',
+        fileUrl:
+            'https://api.traceverisys.com/api/qalamix/templates/t-premium/signed-url',
+        isPremium: true,
+        enabled: true,
+      );
+      expect(
+        () => session.downloadTemplateFile(premium),
+        throwsA(
+          isA<QalamixApiException>().having(
+            (e) => e.message,
+            'message',
+            'This template needs Qalamix PRO.',
+          ),
+        ),
+      );
+      // Nothing was requested and nothing touched disk.
+      expect(transport.requests, isEmpty);
+      expect(transport.downloads, isEmpty);
     });
   });
 }

@@ -4103,9 +4103,10 @@ class _StudioScreenState extends State<StudioScreen>
 
   /// Uses a server template: premium templates are gated (free users
   /// get the paywall prompt — the lock is checked in the Templates
-  /// screen too, this is the second check at the point of use).
-  /// The file downloads on demand into app-private storage and is
-  /// cached there afterwards.
+  /// screen too, this is the second check at the point of use, and
+  /// the session enforces a third one in the download flow itself).
+  /// The file downloads on demand into app-private storage,
+  /// XOR-obfuscated, and is cached there afterwards.
   Future<void> _useRemoteTemplate(QalamixRemoteTemplate template) async {
     if (template.isPremium && !QalamixSession.instance.isPremium) {
       unawaited(PaywallTriggers.showIfLockedFeature(
@@ -4115,10 +4116,9 @@ class _StudioScreenState extends State<StudioScreen>
       return;
     }
     try {
-      final file =
-          await QalamixSession.instance.downloadTemplateFile(template);
+      await QalamixSession.instance.downloadTemplateFile(template);
       if (!mounted) return;
-      await _openDownloadedTemplateFile(file, template.name);
+      await _openDownloadedTemplateFile(template);
     } on QalamixApiException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -4139,8 +4139,21 @@ class _StudioScreenState extends State<StudioScreen>
   /// currently SVG artwork (3 Dec) — Flutter cannot decode SVG
   /// without a renderer, so those stay cached on the device and the
   /// user gets an honest note instead of a broken canvas.
-  Future<void> _openDownloadedTemplateFile(File file, String name) async {
-    final bytes = await file.readAsBytes();
+  ///
+  /// Protection note: the template file on disk is XOR-obfuscated —
+  /// it is de-obfuscated only in memory here
+  /// ([QalamixSession.readTemplateBytes]). A raster template opened
+  /// as a project is persisted as the project's own photo asset in
+  /// `qalamix_images/` (app-private storage, like any picked photo):
+  /// the plain bytes pass through a throwaway temp file that is
+  /// deleted right after. The template file itself is never shared,
+  /// exported, or saved to the gallery as a template.
+  Future<void> _openDownloadedTemplateFile(
+    QalamixRemoteTemplate template,
+  ) async {
+    final bytes =
+        await QalamixSession.instance.readTemplateBytes(template);
+    final name = template.name;
     final isRaster = _isRasterImageBytes(bytes);
     if (!isRaster) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -4152,7 +4165,16 @@ class _StudioScreenState extends State<StudioScreen>
       );
       return;
     }
-    final permanentPath = await _persistPickedImageOffline(file.path);
+    final tmpDir = await getTemporaryDirectory();
+    final tmpFile = File(p.join(
+      tmpDir.path,
+      'tpl_${DateTime.now().microsecondsSinceEpoch}${_rasterExtension(bytes)}',
+    ));
+    await tmpFile.writeAsBytes(bytes);
+    final permanentPath = await _persistPickedImageOffline(tmpFile.path);
+    try {
+      await tmpFile.delete();
+    } catch (_) {}
     final storedBytes = await File(permanentPath).readAsBytes();
     final dims = await _imageDimensionsFromBytes(storedBytes);
     var natW = dims?.$1 ?? 1080;
@@ -4213,6 +4235,33 @@ class _StudioScreenState extends State<StudioScreen>
     });
     unawaited(_generateAndCacheProjectThumb(fresh));
     await _showCoachMarksIfNeeded();
+  }
+
+  /// File extension matching the raster magic bytes ('.png' / '.jpg' /
+  /// '.gif' / '.webp'). Used only for the throwaway temp file a
+  /// raster template is persisted through — see
+  /// [_openDownloadedTemplateFile].
+  String _rasterExtension(List<int> bytes) {
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return '.png';
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return '.jpg';
+    }
+    if (bytes.length >= 6 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46) {
+      return '.gif';
+    }
+    return '.webp';
   }
 
   /// Magic-byte check for the raster formats Flutter can decode.
