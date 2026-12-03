@@ -4,8 +4,8 @@
 /// Birthday) over a 2-column grid of built-in stickers. Calligraphy: Eid /
 /// Ramadan / Allah & Prophet names in gold and 3D styles. Quotes: a
 /// searchable shayari list — one tap inserts a styled Nastaliq text layer.
-/// Plus a "Make your own sticker" entry: the coordinator runs the existing
-/// ML Kit BG remover and saves the cutout to My stickers.
+/// Plus a "Make your own sticker" entry: the coordinator runs the AI
+/// BG remover and saves the cutout to My stickers.
 ///
 /// Honest limits — no download backend exists in the app, so there are no
 /// WebP downloads on demand (3 Dec): stickers are Flutter-rendered glyphs
@@ -14,9 +14,9 @@
 /// [onAddSticker] and the coordinator inserts the layer.
 ///
 /// Cutout flow: tapping Start calls [onMakeCutout]; the coordinator runs
-/// `removeBackgroundOffline` on a picked photo and passes the resulting
-/// transparent PNG back in as [cutoutBytes]. The panel then shows it under
-/// "My stickers" and reports it once via [onCutoutSaved].
+/// the AI background remover on a picked photo and passes the
+/// resulting transparent PNG back in as [cutoutBytes]. The panel then
+/// shows it under "My stickers" and reports it once via [onCutoutSaved].
 ///
 /// Wiring (coordinator):
 /// ```dart
@@ -24,7 +24,7 @@
 ///   onAddSticker: (sticker) => addStickerLayer(sticker),
 ///   onAddCalligraphy: (text, style) => addCalligraphyLayer(text, style),
 ///   onAddQuote: (text) => addQuoteLayer(text),
-///   onMakeCutout: () => makeStickerCutout(), // ML Kit BG remover
+///   onMakeCutout: () => makeStickerCutout(), // AI BG remover
 ///   cutoutBytes: _latestCutout, // set after the remover finishes
 ///   onCutoutSaved: (bytes) => saveToMyStickers(bytes),
 /// )
@@ -366,7 +366,7 @@ class AddPanel extends StatefulWidget {
   final void Function(String text) onAddQuote;
 
   /// "Make your own sticker" Start button. The coordinator picks a photo
-  /// and runs the ML Kit BG remover.
+  /// and runs the AI BG remover.
   final VoidCallback onMakeCutout;
 
   /// Fires once per newly arrived [cutoutBytes] so the coordinator can
@@ -855,7 +855,7 @@ class _AddPanelState extends State<AddPanel> {
                         ),
                       ),
                       Text(
-                        'Pick a photo → auto-cutout (ML Kit) → Save to My stickers',
+                        'Pick a photo → auto-cutout (AI) → Save to My stickers',
                         style: TextStyle(
                           fontFamily: 'PlusJakartaSans',
                           fontSize: 10,

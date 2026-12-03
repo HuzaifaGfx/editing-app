@@ -49,6 +49,7 @@ class QalamixHomeScreen extends StatelessWidget {
     this.onShopPhoto,
     this.onEidPost,
     this.onStatusPost,
+    this.onAiChat,
     this.formatRelativeDay,
     this.projectsLoading = false,
     this.onLearnTap,
@@ -106,6 +107,10 @@ class QalamixHomeScreen extends StatelessWidget {
   final VoidCallback? onShopPhoto;
   final VoidCallback? onEidPost;
   final VoidCallback? onStatusPost;
+
+  /// Opens AI Chat (chat with the AI assistant, which can also edit
+  /// the open design through tools). Null hides the AI Chat tile.
+  final VoidCallback? onAiChat;
 
   /// Formats a project updatedAt (ms) as 'Today' / 'Yesterday' /
   /// '12 Nov'. Falls back to a local formatter when null.
@@ -604,14 +609,28 @@ class QalamixHomeScreen extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
+        if (onAiChat != null)
+          QalamixStaggeredEntrance(
+            index: 3,
+            child: SpringScale(
+              child: _BentoTile(
+                icon: Icons.chat_rounded,
+                title: 'AI Chat',
+                subtitle: 'Ask AI • Edit with chat',
+                tinted: true,
+                onTap: onAiChat!,
+              ),
+            ),
+          ),
+        if (onAiChat != null) const SizedBox(height: 12),
         QalamixStaggeredEntrance(
-          index: 3,
+          index: 4,
           child:
               SpringScale(child: _ReadyTemplatesTile(onTap: onOpenTemplates)),
         ),
         const SizedBox(height: 12),
         QalamixStaggeredEntrance(
-          index: 4,
+          index: 5,
           child: SpringScale(
             child: _BentoTile(
               icon: Icons.text_fields_rounded,

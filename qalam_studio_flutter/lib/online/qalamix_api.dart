@@ -17,6 +17,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 /// Base URL of the Qalamix backend (no trailing slash).
 const String qalamixApiBaseUrl = 'https://api.traceverisys.com';
@@ -34,6 +35,103 @@ class QalamixApiException implements Exception {
   String toString() => 'QalamixApiException($statusCode): $message';
 }
 
+/// One function call the AI chat model wants the app to run
+/// (POST /api/qalamix/ai/chat response field `functionCalls`).
+class AiFunctionCall {
+  const AiFunctionCall({required this.name, required this.args});
+
+  factory AiFunctionCall.fromJson(Map<String, dynamic> json) {
+    final args = json['args'];
+    return AiFunctionCall(
+      name: json['name']?.toString() ?? '',
+      args: args is Map<String, dynamic>
+          ? args
+          : <String, dynamic>{},
+    );
+  }
+
+  /// Tool name, e.g. `removeBackground`. Must match a tool in the
+  /// app's [AiToolRegistry] (see `lib/engine/ai_tools.dart`); the
+  /// backend owns the matching declarations.
+  final String name;
+
+  /// Tool arguments as decoded from the model's JSON.
+  final Map<String, dynamic> args;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'name': name,
+        'args': args,
+      };
+}
+
+/// One FAQ entry, served by the backend (GET /api/qalamix/ai/faqs)
+/// and managed from the admin panel. Never hardcoded in the app:
+/// the list is pulled from the server and cached on disk (see
+/// `AiChatScreen`), so it still shows offline.
+class AiFaq {
+  const AiFaq({required this.id, required this.question, required this.answer});
+
+  factory AiFaq.fromJson(Map<String, dynamic> json) {
+    return AiFaq(
+      id: json['id']?.toString() ?? '',
+      question: json['question']?.toString() ?? '',
+      answer: json['answer']?.toString() ?? '',
+    );
+  }
+
+  final String id;
+  final String question;
+  final String answer;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'question': question,
+        'answer': answer,
+      };
+}
+
+/// One AI chat reply: the model's text plus any function calls it
+/// wants the app to run before answering.
+class AiChatReply {
+  const AiChatReply({
+    required this.reply,
+    this.functionCalls = const [],
+    this.fromFaq = false,
+  });
+
+  factory AiChatReply.fromJson(Map<String, dynamic> json) {
+    final reply = json['reply']?.toString() ?? '';
+    final calls = json['functionCalls'];
+    final parsed = <AiFunctionCall>[];
+    if (calls is List) {
+      for (final call in calls) {
+        if (call is Map<String, dynamic>) {
+          final parsedCall = AiFunctionCall.fromJson(call);
+          if (parsedCall.name.isNotEmpty) parsed.add(parsedCall);
+        }
+      }
+    }
+    return AiChatReply(
+      reply: reply,
+      functionCalls: parsed,
+      fromFaq: json['fromFaq'] == true || json['source'] == 'faq',
+    );
+  }
+
+  /// The model's reply text (may be empty when it only calls tools).
+  final String reply;
+
+  /// True when the backend says this reply came from the FAQ list
+  /// (response flag `fromFaq: true` or `source: 'faq'`) rather than
+  /// the model — the chat screen shows an "FAQ" label on it.
+  final bool fromFaq;
+
+  /// Tools to run, in order. After running them the app sends the
+  /// results back as `function` history entries and asks for the
+  /// final reply.
+  final List<AiFunctionCall> functionCalls;
+}
+
 /// Minimal transport so tests can inject a fake without a socket.
 /// The production implementation is [_HttpClientTransport].
 abstract class QalamixTransport {
@@ -49,6 +147,17 @@ abstract class QalamixTransport {
   Future<(int, List<int>)> download(
     Uri uri, {
     Map<String, String>? headers,
+  });
+
+  /// Multipart image upload (one file field). Returns (statusCode,
+  /// response bytes). Used by the AI image endpoints, whose response
+  /// is image bytes, not JSON.
+  Future<(int, List<int>)> upload(
+    Uri uri, {
+    Map<String, String>? headers,
+    required String fieldName,
+    required String fileName,
+    required List<int> bytes,
   });
 }
 
@@ -92,6 +201,53 @@ class _HttpClientTransport implements QalamixTransport {
         (acc, chunk) => acc..addAll(chunk),
       );
       return (res.statusCode, bytes);
+    } finally {
+      client.close();
+    }
+  }
+
+  @override
+  Future<(int, List<int>)> upload(
+    Uri uri, {
+    Map<String, String>? headers,
+    required String fieldName,
+    required String fileName,
+    required List<int> bytes,
+  }) async {
+    // Hand-built multipart body — no new pub dependency, so the APK
+    // gains no weight. AI generation is slow: generous timeouts.
+    final boundary =
+        '----qalamix${DateTime.now().microsecondsSinceEpoch}';
+    final header = utf8.encode(
+      '--$boundary\r\n'
+      'Content-Disposition: form-data; name="$fieldName"; '
+      'filename="$fileName"\r\n'
+      'Content-Type: image/png\r\n\r\n',
+    );
+    final footer = utf8.encode('\r\n--$boundary--\r\n');
+    final body = <int>[
+      ...header,
+      ...bytes,
+      ...footer,
+    ];
+    final client = HttpClient();
+    try {
+      final req = await client
+          .postUrl(uri)
+          .timeout(const Duration(seconds: 30));
+      req.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'multipart/form-data; boundary=$boundary',
+      );
+      req.headers.set(HttpHeaders.contentLengthHeader, body.length);
+      headers?.forEach(req.headers.set);
+      req.add(body);
+      final res = await req.close().timeout(const Duration(seconds: 120));
+      final resBytes = await res.fold<List<int>>(
+        <int>[],
+        (acc, chunk) => acc..addAll(chunk),
+      );
+      return (res.statusCode, resBytes);
     } finally {
       client.close();
     }
@@ -464,14 +620,15 @@ class QalamixApi {
 
   Future<Map<String, dynamic>> _postJson(
     String path,
-    Map<String, dynamic> body,
-  ) async {
+    Map<String, dynamic> body, {
+    String? token,
+  }) async {
     late (int, String) result;
     try {
       result = await _transport.request(
         _uri(path),
         method: 'POST',
-        headers: _authHeaders(null),
+        headers: _authHeaders(token),
         body: jsonEncode(body),
       );
     } on TimeoutException {
@@ -708,6 +865,211 @@ class QalamixApi {
     }
     return _download('/api/qalamix/stickers/${sticker.id}/download',
         token: token);
+  }
+
+  /// AI image tools (server-side, Dec 2026 — replaces the
+  /// on-device ML Kit selfie segmentation + the local `image`-package
+  /// Enhance pipeline).
+  ///
+  /// POST /api/qalamix/ai/remove-background and POST
+  /// /api/qalamix/ai/enhance: multipart field `image`, Bearer user
+  /// JWT, response is image/png bytes. No API key ever lives in the
+  /// app — the key is server-side only. Both need a login and a
+  /// network connection: logged out or offline, they throw
+  /// [QalamixApiException] with a message safe to show the user.
+  /// Unlike the old ML Kit remover (people only), the AI remover
+  /// cuts out any subject — people, products, logos.
+  Future<Uint8List> removeBackground(
+    Uint8List imageBytes, {
+    String? token,
+  }) =>
+      _uploadAiImage(
+        '/api/qalamix/ai/remove-background',
+        imageBytes,
+        token: token,
+        label: 'Background removal',
+      );
+
+  /// POST /api/qalamix/ai/enhance — same contract as
+  /// [removeBackground]: multipart `image` + Bearer JWT, PNG bytes
+  /// back. AI enhancement instead of the old local
+  /// auto-levels pipeline.
+  Future<Uint8List> enhanceImage(
+    Uint8List imageBytes, {
+    String? token,
+  }) =>
+      _uploadAiImage(
+        '/api/qalamix/ai/enhance',
+        imageBytes,
+        token: token,
+        label: 'Enhance',
+      );
+
+  Future<Uint8List> _uploadAiImage(
+    String path,
+    Uint8List imageBytes, {
+    String? token,
+    required String label,
+  }) async {
+    if (token == null || token.isEmpty) {
+      throw const QalamixApiException(
+        'Log in to use this AI feature.',
+      );
+    }
+    if (imageBytes.isEmpty) {
+      throw const QalamixApiException('No image to process.');
+    }
+    late (int, List<int>) result;
+    try {
+      result = await _transport.upload(
+        _uri(path),
+        headers: <String, String>{'Authorization': 'Bearer $token'},
+        fieldName: 'image',
+        fileName: 'photo.png',
+        bytes: imageBytes,
+      );
+    } on TimeoutException {
+      throw const QalamixApiException(
+        'The AI server took too long. Check your connection and retry.',
+      );
+    } on SocketException {
+      throw const QalamixApiException(
+        'No connection to the Qalamix server. You are offline.',
+      );
+    }
+    final (status, bytes) = result;
+    if (status < 200 || status >= 300) {
+      throw QalamixApiException(
+        extractErrorMessage(
+          utf8.decode(bytes, allowMalformed: true),
+          '$label failed ($status).',
+        ),
+        statusCode: status,
+      );
+    }
+    if (bytes.isEmpty) {
+      throw QalamixApiException('$label returned an empty image.');
+    }
+    // A 2xx JSON body is an error payload, not the promised PNG.
+    if (bytes.first == 0x7B) {
+      throw QalamixApiException(
+        extractErrorMessage(
+          utf8.decode(bytes, allowMalformed: true),
+          '$label failed.',
+        ),
+        statusCode: status,
+      );
+    }
+    return Uint8List.fromList(bytes);
+  }
+
+  /// AI chat (server-side, Dec 2026).
+  ///
+  /// POST /api/qalamix/ai/chat: JSON body `{message, history?}`,
+  /// Bearer user JWT, response JSON `{reply, functionCalls?}`.
+  /// [history] is the conversation so far as
+  /// `{role, content}` entries (`role` is `user` or `model`; tool
+  /// results are `{role: 'function', name: <tool>, content: <result>}`).
+  /// No API key ever lives in the app — the key is server-side only.
+  ///
+  /// Daily AI use is limited server-side (free 10/day, premium
+  /// 50/day, chat + background-remove + enhance combined, day resets
+  /// Asia/Karachi): when the limit is hit the server answers 429 and
+  /// this throws its message. The app never counts uses itself.
+  Future<AiChatReply> chat(
+    String message, {
+    List<Map<String, dynamic>>? history,
+    String? token,
+  }) async {
+    if (token == null || token.isEmpty) {
+      throw const QalamixApiException('Log in to use AI Chat.');
+    }
+    final trimmed = message.trim();
+    if (trimmed.isEmpty && (history == null || history.isEmpty)) {
+      throw const QalamixApiException('Type a message first.');
+    }
+    final body = <String, dynamic>{
+      'message': trimmed,
+      if (history != null && history.isNotEmpty) 'history': history,
+    };
+    late Map<String, dynamic> json;
+    try {
+      json = await _postJson('/api/qalamix/ai/chat', body, token: token);
+    } on QalamixApiException catch (e) {
+      if (e.statusCode == 429) {
+        throw QalamixApiException(
+          e.message == 'Server error (429).'
+              ? 'AI limit reached for today. Try again tomorrow.'
+              : e.message,
+          statusCode: 429,
+        );
+      }
+      rethrow;
+    }
+    final reply = AiChatReply.fromJson(json);
+    if (reply.reply.isEmpty && reply.functionCalls.isEmpty) {
+      throw const QalamixApiException(
+        'AI Chat returned an empty reply.',
+      );
+    }
+    return reply;
+  }
+
+  /// GET /api/qalamix/ai/faqs — the FAQ list the admin panel manages
+  /// (public; the user token is sent when one exists). The chat
+  /// screen pulls this on open and caches it on disk; tapping a
+  /// question shows its answer from the pulled list, no extra call.
+  /// Chat answers themselves are matched FAQ-first server-side
+  /// (inside [chat]) — the app does nothing special for that besides
+  /// showing the `fromFaq` label.
+  Future<List<AiFaq>> faqs({String? token}) async {
+    final list = await _getJsonListWithToken(
+      '/api/qalamix/ai/faqs',
+      token: token,
+    );
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(AiFaq.fromJson)
+        .where((f) => f.question.isNotEmpty && f.answer.isNotEmpty)
+        .toList();
+  }
+
+  Future<List<dynamic>> _getJsonListWithToken(
+    String path, {
+    String? token,
+  }) async {
+    late (int, String) result;
+    try {
+      result = await _transport.request(
+        _uri(path),
+        headers: _authHeaders(token),
+      );
+    } on TimeoutException {
+      throw const QalamixApiException(
+        'Server took too long to respond. Check your connection.',
+      );
+    } on SocketException {
+      throw const QalamixApiException(
+        'No connection to the Qalamix server. You are offline.',
+      );
+    }
+    final (status, text) = result;
+    if (status < 200 || status >= 300) {
+      throw QalamixApiException(
+        extractErrorMessage(text, 'Server error ($status).'),
+        statusCode: status,
+      );
+    }
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is List) return decoded;
+      if (decoded is Map<String, dynamic> && decoded['data'] is List) {
+        return decoded['data'] as List<dynamic>;
+      }
+      throw const QalamixApiException('Unexpected server response.');
+    } on FormatException {
+      throw const QalamixApiException('Unexpected server response.');
+    }
   }
 
   /// Binary GET of an absolute URL with no auth header (used for

@@ -16,11 +16,12 @@
 ///   back on 3 Dec when the pixel pipeline supports them.
 ///
 /// Enhance preview honesty (the fix the plan asks for): the Enhance
-/// engine (`enhanceImageOffline`) is one baked operation with no mode or
+/// engine (server-side AI, one operation with no mode or
+/// strength parameter) is one baked operation with no mode or
 /// strength parameter, so the three preview thumbnails CANNOT be three
 /// engine runs. They are Adjust-pipeline approximations — and the sheet
 /// says so in plain text under the previews. Tapping Apply runs the real
-/// baked Enhance through [onApplyEnhance]; picking a mode/amount only
+/// AI Enhance through [onApplyEnhance]; picking a mode/amount only
 /// reports the choice through [onEnhanceChanged].
 ///
 /// The sheet is UI + value reporting only. It never touches a layer, a
@@ -239,9 +240,9 @@ const List<String> lookCategories = <String>[
 
 /// The Adjust-pipeline grade behind each Enhance preview thumbnail at
 /// Amount 100. Mirrors `EnhancePanel`'s preview grades (same file's
-/// private `_previewSettings`): Auto mirrors the baked Enhance engine's
-/// own lift (1.05 / 1.15 / 1.15). These are APPROXIMATIONS for preview
-/// only — the sheet labels them as such, and Apply runs the real engine.
+/// private `_previewSettings`). These are APPROXIMATIONS for preview
+/// only — the sheet labels them as such, and Apply runs the real
+/// AI engine (the old local lift numbers no longer apply).
 FilterSettings _enhancePreviewSettings(EnhanceMode mode, double amount) {
   final a = amount / 100;
   switch (mode) {

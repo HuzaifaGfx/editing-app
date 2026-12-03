@@ -1,19 +1,19 @@
 /// Background-remover processing / result flow (Track E).
 ///
 /// The mockup has no dedicated screen for this — the feature exists in the
-/// app via ML Kit selfie segmentation (see `background_removal.dart`), so
-/// this flow is designed to the mockup's visual language: 20px radius
+/// app via the server-side AI remover (see `QalamixApi.removeBackground`),
+/// so this flow is designed to the mockup's visual language: 20px radius
 /// cards, amber #F59E0B accents, PlusJakartaSans (from the app theme),
 /// English copy, and the hold-to-compare idea from the mockup's Enhance
 /// panel ("Hold to compare — see the original").
 ///
-/// This widget does NOT run the removal. The caller runs the existing
-/// `removeBackgroundOffline(sourcePath)` and passes the bytes in:
+/// This widget does NOT run the removal. The caller runs the AI
+/// remover and passes the bytes in:
 /// * [sourceBytes] — the original photo.
 /// * [resultBytes] — the transparent-background PNG from
-///   `BackgroundRemovalResult.pngBytes`, or null while it is still being
+///   `QalamixApi.removeBackground`, or null while it is still being
 ///   produced / when it failed.
-/// * [isProcessing] — true while the caller is waiting on ML Kit.
+/// * [isProcessing] — true while the caller is waiting on the AI server.
 ///
 /// States:
 /// * Processing — progress indicator + "Removing background…" + cancel.
@@ -21,11 +21,10 @@
 ///   background. Press-and-hold shows the original; a "Show original"
 ///   button does the same on tap.
 /// * Error — shown when not processing and [resultBytes] is null, with
-///   [errorMessage] (e.g. "No person found…") plus Retry / Cancel.
+///   [errorMessage] plus Retry / Cancel.
 ///
-/// Honest limits, from `background_removal.dart`: segmentation only
-/// detects *people*, so this is a portrait feature — the UI says so.
-/// "Save to My stickers" follows the mockup ("auto-cutout (ML Kit) →
+/// The AI remover cuts out any subject — people, products, logos — not just
+/// people. "Save to My stickers" follows the mockup ("auto-cutout →
 /// Save to My stickers"); the caller owns the actual sticker save.
 ///
 /// Background finish seam: `lib/ui/bg_finish.dart` provides the
@@ -70,7 +69,7 @@ class BgRemoverFlow extends StatefulWidget {
   /// Transparent-background PNG bytes, or null while processing / failed.
   final Uint8List? resultBytes;
 
-  /// True while the caller is still running the ML Kit removal.
+  /// True while the caller is still running the AI removal.
   final bool isProcessing;
 
   /// Message shown in the error state (null gives a generic message).
@@ -163,7 +162,7 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
               ),
               const SizedBox(height: 6),
               Text(
-                'On-device · ML Kit · Works on people and portraits',
+                'AI · Works on any subject',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 14, color: _subColor),
               ),
@@ -228,8 +227,7 @@ class _BgRemoverFlowState extends State<BgRemoverFlow> {
               ),
               const SizedBox(height: 6),
               Text(
-                'Remove BG works on people and portraits. For logos and '
-                'signatures, try Remove White BG.',
+                'AI removes any subject — people, products, logos.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 14, color: _subColor, height: 1.5),
               ),

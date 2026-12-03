@@ -15,8 +15,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
-import '../engine/background_removal.dart';
-import '../engine/enhance.dart';
+import '../engine/ai_tools.dart';
 import '../engine/filter_matrix.dart';
 import '../engine/layer_canvas.dart';
 import '../main.dart';
@@ -29,6 +28,7 @@ import 'auth_screen.dart';
 import 'image_crop_sheet.dart';
 import 'add_panel.dart';
 import 'adjust_panel.dart';
+import 'ai_chat_screen.dart';
 import 'batch_edit.dart';
 import 'bg_finish.dart';
 import 'bg_remover_flow.dart';
@@ -848,10 +848,13 @@ class _StudioScreenState extends State<StudioScreen>
       return res;
     } catch (e) {
       if (mounted) {
+        // API errors carry a user-safe message — show that, not the
+        // `QalamixApiException(401): ...` wrapper.
+        final message = e is QalamixApiException ? e.message : e.toString();
         _showSaveHud(
           phase: 'error',
           title: 'Save Failed',
-          subtitle: e.toString(),
+          subtitle: message,
         );
         _scheduleHideSaveHud(2200);
       }
@@ -2745,10 +2748,10 @@ class _StudioScreenState extends State<StudioScreen>
     return confirmed == true;
   }
 
-  Future<void> _deleteSelectedLayer() async {
+  Future<void> _deleteSelectedLayer({bool confirm = true}) async {
     final l = _activeLayer;
     if (l == null || l.isCanvasBackground) return;
-    if (!await _confirmDeleteLayer(l)) return;
+    if (confirm && !await _confirmDeleteLayer(l)) return;
     _pushUndoSnapshot(label: 'Delete layer');
     setState(() {
       _page.layers.removeWhere((x) => x.id == l.id);
@@ -2806,16 +2809,22 @@ class _StudioScreenState extends State<StudioScreen>
     await _saveCurrentProject(showToast: false);
   }
 
-  /// AI background removal (ML Kit selfie segmentation, on-device).
+  /// AI background removal (server-side AI, Dec 2026 — replaces
+  /// the old on-device ML Kit selfie segmentation).
   ///
-  /// Segments the *person* out of the layer's current source — the enhanced
-  /// image when one exists, otherwise the original — and persists the
-  /// transparent PNG as `layer.backgroundRemovedPath`. The undo snapshot is
-  /// taken after segmentation succeeds but BEFORE the mutation, so Undo
-  /// restores the previous path (or lack of one). When [silent] is true no
-  /// HUD/SnackBar is shown: used by the rotate/crop/enhance re-apply chain,
-  /// where the caller already shows a HUD. Set [takeUndoSnapshot] false
-  /// when the caller already pushed a snapshot covering this mutation.
+  /// Uploads the layer's current source (the enhanced image when one
+  /// exists, otherwise the original) to POST
+  /// /api/qalamix/ai/remove-background and persists the transparent
+  /// PNG as `layer.backgroundRemovedPath`. The AI cuts out ANY
+  /// subject — people, products, logos — not just people. Needs a
+  /// login + network: without either the API throws
+  /// [QalamixApiException] and the HUD shows its message. The undo
+  /// snapshot is taken after the call succeeds but BEFORE the
+  /// mutation, so Undo restores the previous path (or lack of one).
+  /// When [silent] is true no HUD/SnackBar is shown: used by the
+  /// rotate/crop/enhance re-apply chain, where the caller already
+  /// shows a HUD. Set [takeUndoSnapshot] false when the caller
+  /// already pushed a snapshot covering this mutation.
   Future<void> _applyBackgroundRemoval(
     DesignLayer layer, {
     bool silent = false,
@@ -2831,37 +2840,25 @@ class _StudioScreenState extends State<StudioScreen>
         subtitle: layer.name,
       );
     }
-    final result = await removeBackgroundOffline(srcPath);
-    if (!mounted || seq != _bgRemovalSeq) return;
-    if (result == null) {
+    Uint8List pngBytes;
+    try {
+      final srcBytes = await File(srcPath).readAsBytes();
+      pngBytes = await QalamixApi().removeBackground(
+        srcBytes,
+        token: QalamixSession.instance.token,
+      );
+    } on QalamixApiException catch (e) {
       if (!silent && mounted) {
         _showSaveHud(
           phase: 'error',
           title: 'Background Removal Failed',
-          subtitle: 'Could not process this image.',
+          subtitle: e.message,
         );
         _scheduleHideSaveHud(2200);
       }
       return;
     }
-    if (result.noPersonDetected || result.pngBytes == null) {
-      if (!silent && mounted) {
-        _showSaveHud(
-          phase: 'saved',
-          title: 'No Person Found',
-          subtitle: 'Try Remove White BG for logos & signatures.',
-        );
-        _scheduleHideSaveHud(2200);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'No person found in this photo — Remove BG works on people and portraits. For logos & signatures, try Remove White BG.',
-            ),
-          ),
-        );
-      }
-      return;
-    }
+    if (!mounted || seq != _bgRemovalSeq) return;
     final docsDir = await getApplicationDocumentsDirectory();
     final imgDir = Directory(p.join(docsDir.path, 'qalamix_images'));
     if (!imgDir.existsSync()) imgDir.createSync(recursive: true);
@@ -2869,7 +2866,7 @@ class _StudioScreenState extends State<StudioScreen>
       imgDir.path,
       'bgrem_${DateTime.now().microsecondsSinceEpoch}.png',
     );
-    await File(outPath).writeAsBytes(result.pngBytes!);
+    await File(outPath).writeAsBytes(pngBytes);
     if (!mounted || seq != _bgRemovalSeq) return;
     if (takeUndoSnapshot) _pushUndoSnapshot(label: 'Remove background');
     setState(() {
@@ -2889,20 +2886,29 @@ class _StudioScreenState extends State<StudioScreen>
     }
   }
 
-  /// One-tap Enhance (local `image` pipeline, no ML / network).
+  /// One-tap Enhance (server-side AI, Dec 2026 — replaces the
+  /// old local `image`-package pipeline).
   ///
-  /// Persists the enhanced PNG as `layer.enhancedPath`. If background
-  /// removal was already applied, segmentation is re-run on the enhanced
-  /// image so the two compose (enhanced -> background-removed). When
-  /// [silent] is true no HUD is shown: used by the rotate/crop re-apply
-  /// chain, where the caller already shows a HUD.
+  /// Uploads the layer's original to POST /api/qalamix/ai/enhance
+  /// and persists the enhanced PNG as `layer.enhancedPath`. Needs a
+  /// login + network: without either the API throws
+  /// [QalamixApiException] (shown by the saving HUD in the loud path,
+  /// swallowed in the silent path). If background removal was already
+  /// applied, it is re-run on the enhanced image so the two compose
+  /// (enhanced -> background-removed). When [silent] is true no HUD
+  /// is shown: used by the rotate/crop re-apply chain, where the
+  /// caller already shows a HUD.
   Future<void> _applyEnhance(DesignLayer layer, {bool silent = false}) async {
     final srcPath = layer.localImagePath;
     if (srcPath == null || !File(srcPath).existsSync()) return;
     final seq = ++_enhanceSeq;
     Future<void> doEnhance() async {
-      final pngBytes = await enhanceImageOffline(srcPath);
-      if (pngBytes == null || !mounted || seq != _enhanceSeq) return;
+      final srcBytes = await File(srcPath).readAsBytes();
+      final pngBytes = await QalamixApi().enhanceImage(
+        srcBytes,
+        token: QalamixSession.instance.token,
+      );
+      if (!mounted || seq != _enhanceSeq) return;
       final docsDir = await getApplicationDocumentsDirectory();
       final imgDir = Directory(p.join(docsDir.path, 'qalamix_images'));
       if (!imgDir.existsSync()) imgDir.createSync(recursive: true);
@@ -2931,7 +2937,12 @@ class _StudioScreenState extends State<StudioScreen>
     }
 
     if (silent) {
-      await doEnhance();
+      try {
+        await doEnhance();
+      } on QalamixApiException {
+        // Silent re-apply chain: the caller owns the HUD; a failed
+        // Enhance just leaves the previous image in place.
+      }
       return;
     }
     await _runWithSavingHud(
@@ -5016,7 +5027,7 @@ class _StudioScreenState extends State<StudioScreen>
 
   /// Rail "Sticker": Stickers / Calligraphy / Quotes panel (mockup
   /// screen ㉘) + the "Save to My stickers" cutout maker (reuses the
-  /// ML Kit BG remover).
+  /// AI BG remover).
   Future<void> _openAddPanelSheet() async {
     await _showAddPanel();
   }
@@ -5163,8 +5174,9 @@ class _StudioScreenState extends State<StudioScreen>
     _scheduleAutosave();
   }
 
-  /// "Make your own sticker": pick a photo, run the ML Kit BG remover,
-  /// then reopen the Add panel with the cutout under My stickers.
+  /// "Make your own sticker": pick a photo, run the AI BG
+  /// remover, then reopen the Add panel with the cutout under
+  /// My stickers.
   Future<void> _makeCutoutForStickers() async {
     final picked = await _picker.pickImage(
       source: ImageSource.gallery,
@@ -5173,17 +5185,22 @@ class _StudioScreenState extends State<StudioScreen>
       imageQuality: 85,
     );
     if (picked == null) return;
-    final result = await removeBackgroundOffline(picked.path);
-    if (!mounted) return;
-    if (result == null || result.pngBytes == null) {
+    Uint8List pngBytes;
+    try {
+      final srcBytes = await File(picked.path).readAsBytes();
+      pngBytes = await QalamixApi().removeBackground(
+        srcBytes,
+        token: QalamixSession.instance.token,
+      );
+    } on QalamixApiException catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No person found in this photo — try a portrait'),
-        ),
+        SnackBar(content: Text(e.message)),
       );
       return;
     }
-    await _showAddPanel(cutoutBytes: result.pngBytes!);
+    if (!mounted) return;
+    await _showAddPanel(cutoutBytes: pngBytes);
   }
 
   /// Persists a cutout PNG to `qalamix_stickers/` (My stickers).
@@ -5537,7 +5554,7 @@ class _StudioScreenState extends State<StudioScreen>
         // the choice, so no setState (and no five-tab rebuild) per tick.
         _enhanceChoice = (mode, amount);
       },
-      // Shows the Apply button; runs the real baked Enhance.
+      // Shows the Apply button; runs the real AI Enhance.
       onApplyEnhance: (mode, amount) async {
         await _applyEnhance(layer);
       },
@@ -5589,7 +5606,7 @@ class _StudioScreenState extends State<StudioScreen>
   }
 
   /// "Remove Background": processing/result flow (mockup
-  /// screen ㉕) with the background-finish strip. Runs the ML Kit
+  /// screen ㉕) with the background-finish strip. Runs the AI
   /// remover first (HUD), then pushes the flow in its Result/Error
   /// state — the flow itself never runs the removal.
   // Phase 2 (M3): THE one BG entry — rail BG, context toolbar and the
@@ -5615,19 +5632,28 @@ class _StudioScreenState extends State<StudioScreen>
       title: 'Removing Background...',
       subtitle: layer.name,
     );
-    final result = await removeBackgroundOffline(srcPath);
+    Uint8List? resultBytes;
+    String? failureMessage;
+    try {
+      resultBytes = await QalamixApi().removeBackground(
+        srcBytes,
+        token: QalamixSession.instance.token,
+      );
+    } on QalamixApiException catch (e) {
+      failureMessage = e.message;
+    }
     _scheduleHideSaveHud(0);
     if (!mounted) return;
-    final failed =
-        result == null || result.noPersonDetected || result.pngBytes == null;
+    final failed = resultBytes == null;
     await Navigator.of(context).push(
       QalamixPageRoute(
         page: BgRemoverFlow(
           sourceBytes: srcBytes,
-          resultBytes: failed ? null : result.pngBytes,
+          resultBytes: failed ? null : resultBytes,
           isProcessing: false,
           errorMessage: failed
-              ? 'No person found in this photo — Remove BG works on people and portraits. For logos & signatures, try Remove White BG.'
+              ? failureMessage ??
+                  'Background removal failed. Check your connection and retry.'
               : null,
           onCancel: () => Navigator.of(context).pop(),
           onUse: (bytes) async {
@@ -5867,8 +5893,19 @@ class _StudioScreenState extends State<StudioScreen>
           if (layer.type != LayerType.image) continue;
           final src = layer.enhancedPath ?? layer.localImagePath;
           if (src == null || !File(src).existsSync()) continue;
-          final result = await removeBackgroundOffline(src);
-          if (result?.pngBytes == null) continue;
+          Uint8List? pngBytes;
+          try {
+            final srcBytes = await File(src).readAsBytes();
+            pngBytes = await QalamixApi().removeBackground(
+              srcBytes,
+              token: QalamixSession.instance.token,
+            );
+          } on QalamixApiException {
+            // Batch keeps going: a photo the AI could not cut out
+            // (offline, logged out, server error) is skipped, not
+            // fatal for the whole batch.
+            continue;
+          }
           final docsDir = await getApplicationDocumentsDirectory();
           final imgDir = Directory(p.join(docsDir.path, 'qalamix_images'));
           if (!imgDir.existsSync()) imgDir.createSync(recursive: true);
@@ -5876,7 +5913,7 @@ class _StudioScreenState extends State<StudioScreen>
             imgDir.path,
             'bgrem_${DateTime.now().microsecondsSinceEpoch}.png',
           );
-          await File(outPath).writeAsBytes(result!.pngBytes!);
+          await File(outPath).writeAsBytes(pngBytes);
           layer.backgroundRemovedPath = outPath;
         }
       }
@@ -5890,7 +5927,7 @@ class _StudioScreenState extends State<StudioScreen>
   }
 
   /// Batch preset name → filters. 'Remove BG' is handled separately
-  /// (real ML Kit run); 'No preset' → null (no change).
+  /// (real AI run, see above); 'No preset' → null (no change).
   FilterSettings? _batchPresetFilters(String preset) {
     switch (preset) {
       case 'Warm Glow':
@@ -9626,6 +9663,7 @@ class _StudioScreenState extends State<StudioScreen>
       onShopPhoto: () => _openPhotoWithAiTool(removeBackground: true),
       onEidPost: () => _useTemplate('eid-post'),
       onStatusPost: () => _createBlankProject(1080, 1920, 'WhatsApp Status'),
+      onAiChat: _openAiChat,
       onFontPicker: _openFontPickerForHome,
       onNotificationsTap: _showAnnouncements,
       // Online backend: the avatar opens the account screen; the
@@ -9945,9 +9983,266 @@ class _StudioScreenState extends State<StudioScreen>
     await _showCoachMarksIfNeeded();
   }
 
+  /// Opens AI Chat with the Studio tool registry wired to the open
+  /// project, so the chat model can operate the Studio (layers, text,
+  /// background, stickers, templates) through tools. The screen asks
+  /// the user before running any dangerous tool (delete).
+  Future<void> _openAiChat() async {
+    final registry = AiToolRegistry(<String, AiToolHandler>{
+      'removeBackground': (_) => _aiRemoveBackground(),
+      'enhanceImage': (_) => _aiEnhanceImage(),
+      'addText': _aiAddText,
+      'editText': _aiEditText,
+      'openTemplate': _aiOpenTemplate,
+      'createTemplate': _aiCreateTemplate,
+      'addSticker': _aiAddSticker,
+      'changeBackground': _aiChangeBackground,
+      'moveLayer': _aiMoveLayer,
+      'deleteLayer': (_) => _aiDeleteLayer(),
+    });
+    await Navigator.of(context).push(
+      QalamixPageRoute(page: AiChatScreen(tools: registry)),
+    );
+  }
+
+  /// Tool handlers for AI Chat. Each returns a short result string
+  /// for the model — never throws for a bad situation (no photo, no
+  /// text selected, unknown template), it says so instead.
+
+  Future<String> _aiRemoveBackground() async {
+    final layer = _targetImageLayer();
+    if (layer == null) {
+      return 'No photo on the canvas yet — ask the user to add a photo first.';
+    }
+    final before = layer.backgroundRemovedPath;
+    await _applyBackgroundRemoval(layer, silent: true);
+    if (!mounted) return 'Background removal was interrupted.';
+    if (layer.backgroundRemovedPath != null &&
+        layer.backgroundRemovedPath != before) {
+      return "Background removed from '${layer.name}'.";
+    }
+    return 'Background removal did not finish — the photo may need a '
+        'login or a connection.';
+  }
+
+  Future<String> _aiEnhanceImage() async {
+    final layer = _targetImageLayer();
+    if (layer == null) {
+      return 'No photo on the canvas yet — ask the user to add a photo first.';
+    }
+    final before = layer.enhancedPath;
+    await _applyEnhance(layer, silent: true);
+    if (!mounted) return 'Enhance was interrupted.';
+    if (layer.enhancedPath != null && layer.enhancedPath != before) {
+      return "Enhanced '${layer.name}'.";
+    }
+    return 'Enhance did not finish — the photo may need a login or a '
+        'connection.';
+  }
+
+  Future<String> _aiAddText(Map<String, dynamic> args) async {
+    final text = (args['text'] as String?)?.trim() ?? '';
+    if (text.isEmpty) return 'No text was given to add.';
+    final size = (args['fontSize'] as num?)?.toDouble();
+    final urdu = _containsUrdu(text);
+    _addTextLayerWith(
+      text: text,
+      fontFamily: urdu ? 'NotoNastaliqUrdu' : 'PlusJakartaSans',
+      fontSize: (size ?? 44).clamp(12, 200),
+      isRtl: urdu,
+      lineHeight: urdu ? 2.3 : 1.35,
+    );
+    return "Added text: '$text'.";
+  }
+
+  Future<String> _aiEditText(Map<String, dynamic> args) async {
+    final layer = _activeLayer;
+    if (layer == null || layer.type != LayerType.text) {
+      return 'No text layer is selected — ask the user to tap a text '
+          'layer first.';
+    }
+    final newText = (args['text'] as String?)?.trim();
+    final size = (args['fontSize'] as num?)?.toDouble();
+    if ((newText == null || newText.isEmpty) && size == null) {
+      return 'Nothing to change — give a new text or font size.';
+    }
+    _pushUndoSnapshot(label: 'Edit text');
+    setState(() {
+      if (newText != null && newText.isNotEmpty) {
+        layer.text = newText;
+        _textController.text = newText;
+      }
+      if (size != null) layer.fontSize = size.clamp(12, 200);
+    });
+    _scheduleAutosave();
+    final what = <String>[];
+    if (newText != null && newText.isNotEmpty) what.add("text '$newText'");
+    if (size != null) what.add('size ${size.toStringAsFixed(0)}');
+    return "Updated the text layer (${what.join(', ')}).";
+  }
+
+  Future<String> _aiOpenTemplate(Map<String, dynamic> args) async {
+    final raw = (args['templateId'] as String?)?.trim().toLowerCase() ?? '';
+    if (raw.isEmpty) return 'No template was named.';
+    const byOccasion = <String, String>{
+      'birthday': 'birthday-card',
+      'eid': 'eid-post',
+      'ramadan': 'ramadan-kareem',
+      'wedding': 'shaadi-card',
+      'shaadi': 'shaadi-card',
+      'mehndi': 'mehndi-night',
+      'sale': 'sale-poster',
+      'business': 'business-card',
+      'quote': 'urdu-quote',
+      'cv': 'cv-modern',
+      'resume': 'cv-modern',
+    };
+    final id = byOccasion[raw] ?? raw;
+    if (qalamixTemplateById(id) == null) {
+      return "I don't know a template called '$raw'. Try birthday, eid, "
+          'ramadan, wedding, sale, business or cv.';
+    }
+    await _useTemplate(id);
+    return "Opened the '$id' template.";
+  }
+
+  Future<String> _aiCreateTemplate(Map<String, dynamic> args) async {
+    final size = (args['size'] as String?)?.toLowerCase() ?? 'poster';
+    final (w, h) = switch (size) {
+      'story' => (1080.0, 1920.0),
+      'post' => (1080.0, 1080.0),
+      _ => (1080.0, 1350.0),
+    };
+    final occasion = (args['occasion'] as String?)?.trim() ?? '';
+    await _createBlankProject(
+      w,
+      h,
+      occasion.isEmpty ? 'New Design' : '$occasion Design',
+    );
+    final label = size == 'story'
+        ? 'story'
+        : size == 'post'
+            ? 'post'
+            : 'poster';
+    return 'Created a new $label canvas.';
+  }
+
+  Future<String> _aiAddSticker(Map<String, dynamic> args) async {
+    final shapeRaw = (args['shape'] as String?)?.toLowerCase() ?? '';
+    final glyph = (args['glyph'] as String?)?.trim() ?? '';
+    final shape = switch (shapeRaw) {
+      'crescent' => StickerShape.crescent,
+      'star' => StickerShape.star,
+      'heart' => StickerShape.heart,
+      'flower' => StickerShape.flower,
+      _ => StickerShape.none,
+    };
+    if (shape == StickerShape.none && glyph.isEmpty) {
+      return 'Tell me which sticker — a shape (crescent, star, heart, '
+          'flower) or a character.';
+    }
+    _addStickerLayer(
+      StickerData(
+        id: 'chat_${DateTime.now().microsecondsSinceEpoch}',
+        label: glyph.isNotEmpty ? glyph : shapeRaw,
+        category: 'Chat',
+        glyph: glyph.isNotEmpty ? glyph : null,
+        shape: shape,
+      ),
+    );
+    return 'Added a ${glyph.isNotEmpty ? glyph : shapeRaw} sticker.';
+  }
+
+  Future<String> _aiChangeBackground(Map<String, dynamic> args) async {
+    final raw = (args['color'] as String?)?.trim() ?? '';
+    final color = _parseAiColor(raw);
+    if (color == null) {
+      return "I don't know the colour '$raw'. Try a hex colour like "
+          '#F59E0B or a name like amber, gold, white, black.';
+    }
+    _pushUndoSnapshot(label: 'Change background');
+    setState(() => _page.backgroundColor = color);
+    _scheduleAutosave();
+    return 'Background colour changed.';
+  }
+
+  /// Parses a chat colour: hex (#RRGGBB) or a plain name.
+  Color? _parseAiColor(String raw) {
+    final s = raw.trim().toLowerCase();
+    const names = <String, int>{
+      'white': 0xFFFFFFFF,
+      'black': 0xFF111111,
+      'amber': 0xFFF59E0B,
+      'gold': 0xFFD4A017,
+      'red': 0xFFDC2626,
+      'green': 0xFF16A34A,
+      'blue': 0xFF2563EB,
+      'pink': 0xFFEC4899,
+      'cream': 0xFFFAF9F6,
+      'dark': 0xFF1C1917,
+      'orange': 0xFFEA580C,
+      'purple': 0xFF7C3AED,
+      'yellow': 0xFFFACC15,
+      'grey': 0xFF78716C,
+      'gray': 0xFF78716C,
+    };
+    final named = names[s];
+    if (named != null) return Color(named);
+    var hex = s.replaceFirst('#', '');
+    if (hex.length == 6) hex = 'ff$hex';
+    if (hex.length != 8) return null;
+    final value = int.tryParse(hex, radix: 16);
+    return value == null ? null : Color(value);
+  }
+
+  Future<String> _aiMoveLayer(Map<String, dynamic> args) async {
+    final layer = _activeLayer;
+    if (layer == null) {
+      return 'No layer is selected — ask the user to tap a layer first.';
+    }
+    final direction = (args['direction'] as String?)?.toLowerCase() ?? '';
+    final layers = _page.layers;
+    final i = layers.indexWhere((l) => l.id == layer.id);
+    if (i < 0) return 'The selected layer is not on this page.';
+    if (direction == 'up') {
+      if (i >= layers.length - 1) {
+        return "'${layer.name}' is already on top.";
+      }
+      _pushUndoSnapshot(label: 'Move layer up');
+      setState(() {
+        final moved = layers.removeAt(i);
+        layers.insert(i + 1, moved);
+      });
+    } else if (direction == 'down') {
+      if (i <= 0) return "'${layer.name}' is already at the bottom.";
+      _pushUndoSnapshot(label: 'Move layer down');
+      setState(() {
+        final moved = layers.removeAt(i);
+        layers.insert(i - 1, moved);
+      });
+    } else {
+      return "Direction must be 'up' or 'down'.";
+    }
+    _scheduleAutosave();
+    return "Moved '${layer.name}' $direction one step.";
+  }
+
+  Future<String> _aiDeleteLayer() async {
+    final layer = _activeLayer;
+    if (layer == null) return 'No layer is selected — nothing to delete.';
+    if (layer.isCanvasBackground) {
+      return 'The canvas background photo cannot be deleted from chat.';
+    }
+    final name = layer.name;
+    // The chat screen already asked the user (dangerous tool), so the
+    // Studio's own delete dialog is skipped here.
+    await _deleteSelectedLayer(confirm: false);
+    return "Deleted layer '$name'.";
+  }
+
   /// Grade 1: Home AI tools — pick a photo, open it in the Studio as a
-  /// new project, then run the same on-device tool the Studio uses
-  /// (ML Kit background remover / one-tap Enhance). No new engine code.
+  /// new project, then run the same AI tool the Studio uses
+  /// (server-side background remover / one-tap Enhance). No new engine code.
   Future<void> _openPhotoWithAiTool({required bool removeBackground}) async {
     final picked = await _picker.pickImage(
       source: ImageSource.gallery,
