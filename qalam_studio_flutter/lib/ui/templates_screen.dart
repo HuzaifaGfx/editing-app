@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../online/qalamix_api.dart';
 import 'motion.dart';
 import 'template_data.dart';
 
@@ -26,17 +27,47 @@ const _categories = <String>[
 /// (see [_StudioScreenState._useTemplate] in studio_screen.dart).
 /// Quick Fill lives ONLY inside the Studio now (29 Nov 2026,
 /// Huzaifa): there is deliberately no Fill button on any card.
+///
+/// Online templates ([remoteTemplates], fetched from the server and
+/// cached on disk) appear in their own section below the bundled
+/// grid. A premium template shows a lock for free users and calls
+/// [onPremiumTemplateTap] (the coordinator shows the paywall prompt);
+/// premium users — and free templates — call [onUseRemoteTemplate],
+/// which downloads the file on demand and opens it. When the server
+/// list is empty or offline, only the bundled templates show, exactly
+/// as before.
 class QalamixTemplatesScreen extends StatefulWidget {
   const QalamixTemplatesScreen({
     super.key,
     required this.onUseTemplate,
     this.onOpenTemplate,
+    this.remoteTemplates = const <QalamixRemoteTemplate>[],
+    this.isPremiumUser = false,
+    this.onUseRemoteTemplate,
+    this.onPremiumTemplateTap,
   });
 
   final ValueChanged<String> onUseTemplate;
 
   /// Card tap → detail screen. Null falls back to [onUseTemplate].
   final ValueChanged<String>? onOpenTemplate;
+
+  /// Server templates (last known list, cached offline). Empty when
+  /// the server has none or has never been reached.
+  final List<QalamixRemoteTemplate> remoteTemplates;
+
+  /// True when the logged-in user has an active server premium flag.
+  /// Offline / logged out → false, and nothing is locked that was
+  /// free before: only server templates flagged premium are gated.
+  final bool isPremiumUser;
+
+  /// Tap on a usable remote template (free, or premium for a premium
+  /// user). The coordinator downloads + opens it.
+  final ValueChanged<QalamixRemoteTemplate>? onUseRemoteTemplate;
+
+  /// Tap on a premium remote template by a free user. The coordinator
+  /// shows the paywall prompt.
+  final ValueChanged<QalamixRemoteTemplate>? onPremiumTemplateTap;
 
   @override
   State<QalamixTemplatesScreen> createState() => _QalamixTemplatesScreenState();
@@ -56,6 +87,18 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
   List<QalamixTemplate> get _filtered {
     final query = _query.trim().toLowerCase();
     return qalamixTemplates.where((template) {
+      final matchesCategory =
+          _selectedCategory == 'All' || template.category == _selectedCategory;
+      final matchesQuery =
+          query.isEmpty || template.name.toLowerCase().contains(query);
+      return matchesCategory && matchesQuery;
+    }).toList();
+  }
+
+  /// Server templates matching the same search / category filter.
+  List<QalamixRemoteTemplate> get _filteredRemote {
+    final query = _query.trim().toLowerCase();
+    return widget.remoteTemplates.where((template) {
       final matchesCategory =
           _selectedCategory == 'All' || template.category == _selectedCategory;
       final matchesQuery =
@@ -130,41 +173,116 @@ class _QalamixTemplatesScreenState extends State<QalamixTemplatesScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          if (filtered.isEmpty)
+          if (filtered.isEmpty && _filteredRemote.isEmpty)
             _buildEmptyState(context)
-          else
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                mainAxisSpacing: 16,
-                crossAxisSpacing: 8,
-                childAspectRatio: 0.72,
+          else ...[
+            if (filtered.isNotEmpty)
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 16,
+                  crossAxisSpacing: 8,
+                  childAspectRatio: 0.72,
+                ),
+                itemCount: filtered.length,
+                itemBuilder: (context, index) {
+                  final template = filtered[index];
+                  // Phase E (§7.3): staggered grid entrance — 250 ms each,
+                  // 40 ms apart, first 6 only; onceKey (template id) so
+                  // scroll recycling never replays an item.
+                  return QalamixStaggeredEntrance(
+                    index: index,
+                    onceKey: 'tpl-${template.id}',
+                    child: _TemplateCard(
+                      template: template,
+                      onTap: () {
+                        final open = widget.onOpenTemplate;
+                        if (open != null) {
+                          open(template.id);
+                        } else {
+                          widget.onUseTemplate(template.id);
+                        }
+                      },
+                    ),
+                  );
+                },
               ),
-              itemCount: filtered.length,
-              itemBuilder: (context, index) {
-                final template = filtered[index];
-                // Phase E (§7.3): staggered grid entrance — 250 ms each,
-                // 40 ms apart, first 6 only; onceKey (template id) so
-                // scroll recycling never replays an item.
-                return QalamixStaggeredEntrance(
-                  index: index,
-                  onceKey: 'tpl-${template.id}',
-                  child: _TemplateCard(
-                    template: template,
-                    onTap: () {
-                      final open = widget.onOpenTemplate;
-                      if (open != null) {
-                        open(template.id);
-                      } else {
-                        widget.onUseTemplate(template.id);
-                      }
-                    },
+            if (_filteredRemote.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Online templates',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
-                );
-              },
-            ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: _amber.withOpacity(0.16),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${_filteredRemote.length} new',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Downloaded on demand and kept on this device — premium ones need Pro.',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 12),
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 16,
+                  crossAxisSpacing: 8,
+                  childAspectRatio: 0.72,
+                ),
+                itemCount: _filteredRemote.length,
+                itemBuilder: (context, index) {
+                  final template = _filteredRemote[index];
+                  final locked =
+                      template.isPremium && !widget.isPremiumUser;
+                  return QalamixStaggeredEntrance(
+                    index: index,
+                    onceKey: 'tpl-online-${template.id}',
+                    child: _RemoteTemplateCard(
+                      template: template,
+                      locked: locked,
+                      onTap: () {
+                        if (locked) {
+                          widget.onPremiumTemplateTap?.call(template);
+                        } else {
+                          widget.onUseRemoteTemplate?.call(template);
+                        }
+                      },
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
           const SizedBox(height: 8),
         ],
       ),
@@ -348,6 +466,140 @@ class _TemplateCard extends StatelessWidget {
                 ),
                 child: Text(
                   template.size,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Server template card: same shape as [_TemplateCard], but the art is
+/// the server thumbnail when one exists (network image with a gradient
+/// fallback while it loads or when it fails — the grid never shows a
+/// broken-image box). Premium templates carry a PRO badge, and a lock
+/// badge when [locked] (free user): the tap still fires so the
+/// coordinator can show the paywall prompt instead of opening it.
+class _RemoteTemplateCard extends StatelessWidget {
+  const _RemoteTemplateCard({
+    required this.template,
+    required this.locked,
+    required this.onTap,
+  });
+
+  final QalamixRemoteTemplate template;
+  final bool locked;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final thumbnailUrl = template.thumbnailUrl;
+    return Material(
+      color: Colors.transparent,
+      clipBehavior: Clip.antiAlias,
+      borderRadius: BorderRadius.circular(20),
+      child: SpringScale(
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Hero(
+                  tag: 'template-online-${template.id}',
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Container(
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [Color(0xFFB45309), Color(0xFFF59E0B)],
+                          ),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                      ),
+                      if (thumbnailUrl != null && thumbnailUrl.isNotEmpty)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(20),
+                          child: Image.network(
+                            thumbnailUrl,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) =>
+                                const SizedBox.shrink(),
+                          ),
+                        ),
+                      if (locked)
+                        Container(
+                          decoration: BoxDecoration(
+                            color: Colors.black.withOpacity(0.45),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            Icons.lock_rounded,
+                            size: 32,
+                            color: Colors.white,
+                          ),
+                        ),
+                      Positioned(
+                        top: 8,
+                        left: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: locked
+                                ? Colors.black.withOpacity(0.6)
+                                : const Color(0xFFF59E0B),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            template.isPremium ? 'PRO' : 'FREE',
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                template.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: colorScheme.onSurface,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  border: Border.all(color: colorScheme.outline),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  template.category,
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
