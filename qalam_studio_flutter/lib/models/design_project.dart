@@ -604,6 +604,60 @@ class DesignProject {
       drawStrokes: StoredDrawStrokes.fromJson(map['paths']),
     );
   }
+
+  /// Builds a project from a server layered-template design
+  /// (GET /api/qalamix/templates/:id/design):
+  /// `{version, templateId, name, page: {width, height,
+  /// backgroundColor}, layers: [...]}` — note the layers live at
+  /// the TOP level, next to `page`, not inside it. Each layer is
+  /// plain [DesignLayer] JSON, parsed by [DocumentPage.fromJson]
+  /// exactly like any imported project — so the opened project is a
+  /// normal editable project: its text layers open in the Text
+  /// panel and its page background answers to the Canvas Background
+  /// tools.
+  ///
+  /// The project takes the template's own name ([templateName] —
+  /// the name from the templates list), not the design payload's
+  /// `name`, which the server may leave as a placeholder.
+  ///
+  /// Returns null when the payload has no usable page (no `page`
+  /// map, or an empty top-level `layers` list) — the caller then
+  /// falls back to the flat raster open, never a blank project.
+  /// Layer ids the server left blank get stable `lyr_<i>` ids, like
+  /// the import path does, so selection / undo always have an id
+  /// to hold.
+  static DesignProject? fromTemplateDesign(
+    Map<String, dynamic> design, {
+    required String templateName,
+    int? nowMs,
+  }) {
+    final pageRaw = design['page'];
+    if (pageRaw is! Map) return null;
+    final pageMap = Map<String, dynamic>.from(pageRaw);
+    final layersRaw = design['layers'];
+    if (layersRaw is! List || layersRaw.isEmpty) return null;
+    final layers = <Map<String, dynamic>>[];
+    for (var i = 0; i < layersRaw.length; i++) {
+      final raw = layersRaw[i];
+      if (raw is! Map) continue;
+      final layer = Map<String, dynamic>.from(raw);
+      final id = layer['id']?.toString().trim() ?? '';
+      if (id.isEmpty) layer['id'] = 'lyr_$i';
+      layer.putIfAbsent('name', () => 'Layer ${i + 1}');
+      layers.add(layer);
+    }
+    if (layers.isEmpty) return null;
+    pageMap['layers'] = layers;
+    pageMap.putIfAbsent('id', () => 'page_1');
+    pageMap.putIfAbsent('title', () => templateName);
+    final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    return DesignProject(
+      id: 'proj_tpl_online_$ts',
+      name: templateName,
+      updatedAt: ts,
+      pages: [DocumentPage.fromJson(pageMap)],
+    );
+  }
 }
 
 Future<DesignProject> parseImportedProjectBundle(
