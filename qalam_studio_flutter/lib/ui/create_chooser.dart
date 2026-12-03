@@ -200,7 +200,7 @@ class _CreateChooserSheetState extends State<CreateChooserSheet> {
                   Icon(
                     _choiceIcon(choice),
                     size: 22,
-                    color: QalamDesign.accent,
+                    color: QalamDesign.accentText(context),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -241,7 +241,7 @@ class _CreateChooserSheetState extends State<CreateChooserSheet> {
                   Icon(
                     _choiceIcon(choice),
                     size: 22,
-                    color: QalamDesign.accent,
+                    color: QalamDesign.accentText(context),
                   ),
                   const SizedBox(height: 8),
                   title,
@@ -266,7 +266,7 @@ class _CreateChooserSheetState extends State<CreateChooserSheet> {
                 width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: Colors.black26,
+                  color: Theme.of(context).colorScheme.outlineVariant,
                   borderRadius: BorderRadius.circular(999),
                 ),
               ),

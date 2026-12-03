@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
 import 'flag_store.dart';
 import 'styles_panel.dart';
 
@@ -172,6 +173,12 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
   Widget build(BuildContext context) {
     final data = widget.data;
     final colorScheme = Theme.of(context).colorScheme;
+    // White titles are unreadable on the light end of some gradients
+    // (birthday-card pink, motivational teal, bright amber): use ink
+    // when the gradient's light end is bright.
+    final heroTextColor = data.accent.computeLuminance() > 0.5
+        ? QalamDesign.ink
+        : Colors.white;
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -234,7 +241,7 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                                         // Nastaliq-safe: tall line-height,
                                         // NO letter-spacing.
                                         height: 2.0,
-                                        color: Colors.white,
+                                        color: heroTextColor,
                                       ),
                                     ),
                                     Container(
@@ -251,10 +258,10 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                                     if (data.englishTitle.isNotEmpty)
                                       Text(
                                         data.englishTitle,
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 16,
                                           fontWeight: FontWeight.w800,
-                                          color: Colors.white,
+                                          color: heroTextColor,
                                         ),
                                       ),
                                   ],
@@ -418,10 +425,14 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                                         related.name,
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 11,
                                           fontWeight: FontWeight.w700,
-                                          color: Colors.white,
+                                          color: related.accent
+                                                      .computeLuminance() >
+                                                  0.5
+                                              ? QalamDesign.ink
+                                              : Colors.white,
                                         ),
                                       ),
                                     ),

@@ -439,7 +439,8 @@ class _PaperSummaryCard extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Row(
           children: [
-            const Icon(Icons.school_outlined, color: QalamDesign.accent),
+            Icon(Icons.school_outlined,
+                color: QalamDesign.accentText(context)),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
@@ -725,6 +726,11 @@ class _SectionCard extends StatelessWidget {
                 children: [
                   FilledButton.tonalIcon(
                     onPressed: onAddQuestion,
+                    style: FilledButton.styleFrom(
+                      foregroundColor: Theme.of(context)
+                          .colorScheme
+                          .onSecondaryContainer,
+                    ),
                     icon: const Icon(Icons.add, size: 18),
                     label: const Text('Add Question'),
                   ),
@@ -772,7 +778,7 @@ class _QuestionRow extends StatelessWidget {
       leading: CircleAvatar(
         radius: 16,
         backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-        foregroundColor: QalamDesign.accent,
+        foregroundColor: QalamDesign.accentText(context),
         child: Text(
           '$number',
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
@@ -807,11 +813,14 @@ class _QuestionRow extends StatelessWidget {
           ),
           ReorderableDragStartListener(
             index: index,
-            child: const SizedBox(
+            child: SizedBox(
               width: 44,
               height: 44,
               child: Center(
-                child: Icon(Icons.drag_handle, color: Colors.grey),
+                child: Icon(
+                  Icons.drag_handle,
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
               ),
             ),
           ),
@@ -1061,7 +1070,7 @@ class _QuestionSheetState extends State<_QuestionSheet> {
               width: 40,
               height: 4,
               decoration: BoxDecoration(
-                color: Colors.grey.shade300,
+                color: Theme.of(context).colorScheme.outlineVariant,
                 borderRadius: BorderRadius.circular(999),
               ),
             ),
@@ -1172,7 +1181,12 @@ class _QuestionSheetState extends State<_QuestionSheet> {
               padding: const EdgeInsets.only(top: 4),
               child: Text(
                 hint,
-                style: TextStyle(color: Colors.red.shade700, fontSize: 13),
+                style: TextStyle(
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFFF87171)
+                      : const Color(0xFFB91C1C),
+                  fontSize: 13,
+                ),
               ),
             ),
           const SizedBox(height: 16),
@@ -1352,6 +1366,11 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                             Expanded(
                               child: FilledButton.tonalIcon(
                                 onPressed: _share,
+                                style: FilledButton.styleFrom(
+                                  foregroundColor: Theme.of(context)
+                                      .colorScheme
+                                      .onSecondaryContainer,
+                                ),
                                 icon: const Icon(Icons.share_outlined),
                                 label: const Text('Share'),
                               ),
@@ -1360,6 +1379,10 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                             Expanded(
                               child: OutlinedButton.icon(
                                 onPressed: _print,
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor:
+                                      QalamDesign.accentText(context),
+                                ),
                                 icon: const Icon(Icons.print_outlined),
                                 label: const Text('Print'),
                               ),
@@ -1503,7 +1526,7 @@ class _BankSheetState extends State<_BankSheet> {
             width: 40,
             height: 4,
             decoration: BoxDecoration(
-              color: Colors.grey.shade300,
+              color: Theme.of(context).colorScheme.outlineVariant,
               borderRadius: BorderRadius.circular(999),
             ),
           ),
@@ -1635,7 +1658,7 @@ class _BankSheetState extends State<_BankSheet> {
                               PaperQuestionType.short => Icons.short_text,
                               PaperQuestionType.long => Icons.notes,
                             },
-                            color: QalamDesign.accent,
+                            color: QalamDesign.accentText(context),
                           ),
                           title: Text(
                             q.text,

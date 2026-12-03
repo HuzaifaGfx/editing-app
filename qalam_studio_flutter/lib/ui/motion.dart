@@ -202,15 +202,19 @@ class QalamixSkeleton extends StatefulWidget {
     this.width,
     this.height,
     this.borderRadius = 12,
-    this.baseColor = const Color(0xFFE7E5E4),
-    this.highlightColor = const Color(0xFFF5F5F4),
+    this.baseColor,
+    this.highlightColor,
   });
 
   final double? width;
   final double? height;
   final double borderRadius;
-  final Color baseColor;
-  final Color highlightColor;
+
+  /// Optional overrides. When null the shimmer follows the theme:
+  /// warm greys in light mode, stone greys in dark mode (the old
+  /// light-only defaults glowed bright grey on a dark screen).
+  final Color? baseColor;
+  final Color? highlightColor;
 
   @override
   State<QalamixSkeleton> createState() => _QalamixSkeletonState();
@@ -245,6 +249,16 @@ class _QalamixSkeletonState extends State<QalamixSkeleton>
           // The bright band slides left → right across the block once
           // per loop; the gradient itself is linear only (§7.3).
           final x = -1.5 + 3.0 * _controller.value;
+          final isDark =
+              Theme.of(context).brightness == Brightness.dark;
+          final base = widget.baseColor ??
+              (isDark
+                  ? const Color(0xFF292524)
+                  : const Color(0xFFE7E5E4));
+          final highlight = widget.highlightColor ??
+              (isDark
+                  ? const Color(0xFF44403C)
+                  : const Color(0xFFF5F5F4));
           return Container(
             width: widget.width,
             height: widget.height,
@@ -252,11 +266,7 @@ class _QalamixSkeletonState extends State<QalamixSkeleton>
               gradient: LinearGradient(
                 begin: Alignment(x, 0),
                 end: Alignment(x + 1.0, 0),
-                colors: <Color>[
-                  widget.baseColor,
-                  widget.highlightColor,
-                  widget.baseColor,
-                ],
+                colors: <Color>[base, highlight, base],
                 stops: const <double>[0.0, 0.5, 1.0],
               ),
             ),

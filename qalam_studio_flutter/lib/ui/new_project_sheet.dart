@@ -69,14 +69,11 @@ class _NewProjectSheetState extends State<_NewProjectSheet> {
 
   bool get _isDark => Theme.of(context).brightness == Brightness.dark;
   Color get _panelBg => _isDark ? const Color(0xFF1E222B) : Colors.white;
-  Color get _cardBg =>
-      _isDark ? const Color(0xFF161920) : const Color(0xFFFAF8F4);
-  Color get _borderColor =>
-      _isDark ? const Color(0xFF2C313C) : const Color(0xFFE7E2D8);
+  Color get _cardBg => Theme.of(context).colorScheme.surface;
+  Color get _borderColor => Theme.of(context).colorScheme.outlineVariant;
   Color get _textColor =>
       _isDark ? const Color(0xFFF8FAFC) : const Color(0xFF1C1917);
-  Color get _subColor =>
-      _isDark ? const Color(0xFF94A3B8) : const Color(0xFF57534E);
+  Color get _subColor => Theme.of(context).colorScheme.onSurfaceVariant;
   Color get _amber =>
       _isDark ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B);
   Color get _amberTintBg => _isDark

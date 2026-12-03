@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'design_system.dart';
+
 const _amber = Color(0xFFF59E0B);
-const _amberDark = Color(0xFFB45309);
 
 /// One size preset in the export sheet.
 class ExportPreset {
@@ -274,12 +275,14 @@ class _ExportSheetState extends State<ExportSheet> {
                     color: const Color(0xFF059669).withOpacity(0.12),
                     borderRadius: BorderRadius.circular(999),
                   ),
-                  child: const Text(
+                  child: Text(
                     'No watermark — free ✓',
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
-                      color: Color(0xFF059669),
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0xFF4ADE80)
+                          : const Color(0xFF047857),
                     ),
                   ),
                 ),
@@ -384,10 +387,10 @@ class _ExportSheetState extends State<ExportSheet> {
                   ),
                   child: Text(
                     _format == 'jpg' ? '$_jpgQuality%' : '—',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
-                      color: _amberDark,
+                      color: QalamDesign.accentText(context),
                     ),
                   ),
                 ),
@@ -445,13 +448,15 @@ class _ExportSheetState extends State<ExportSheet> {
               ),
             ),
             const SizedBox(height: 8),
-            const Center(
+            Center(
               child: Text(
                 '✓ No watermark — free, forever',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFF059669),
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFF4ADE80)
+                      : const Color(0xFF047857),
                 ),
               ),
             ),

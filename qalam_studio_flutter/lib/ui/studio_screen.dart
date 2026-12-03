@@ -35,6 +35,7 @@ import 'bg_remover_flow.dart';
 import 'collage_screen.dart';
 import 'compare_overlay.dart';
 import 'create_chooser.dart';
+import 'design_system.dart';
 import 'docs_tools_screen.dart';
 import 'draw_panel.dart';
 import 'draw_strokes.dart';
@@ -2565,7 +2566,9 @@ class _StudioScreenState extends State<StudioScreen>
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(item.$3, size: 26, color: _amber),
+                          Icon(item.$3,
+                              size: 26,
+                              color: QalamDesign.accentText(context)),
                           const SizedBox(height: 6),
                           Text(
                             item.$2,
@@ -13315,6 +13318,10 @@ class _StudioScreenState extends State<StudioScreen>
         active.isRtl = entry.isRtl;
         active.lineHeight = entry.defaultLineHeight;
       } else {
+        // Same luminance rule as _addTextLayer: white text on the
+        // default light page (#FAF9F6) would be invisible.
+        final lightBg = _page.backgroundColor.alpha == 0 ||
+            _page.backgroundColor.computeLuminance() > 0.45;
         final newLayer = DesignLayer(
           id: 'txt_${DateTime.now().microsecondsSinceEpoch}',
           name: entry.isRtl ? 'Urdu Typography' : 'Heading Text',
@@ -13329,7 +13336,9 @@ class _StudioScreenState extends State<StudioScreen>
           fontWeight: 600,
           lineHeight: entry.defaultLineHeight,
           isRtl: entry.isRtl,
-          textColor: Colors.white,
+          textColor: lightBg
+              ? const Color(0xFF0F172A)
+              : const Color(0xFFFFFFFF),
         );
         _page.layers.add(newLayer);
         _selectedLayerId = newLayer.id;
