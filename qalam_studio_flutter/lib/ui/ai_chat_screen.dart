@@ -439,6 +439,13 @@ class _AiChatScreenState extends State<AiChatScreen> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
+              // Same trap as the composer send button (see
+              // _buildInputRow): the app theme's filledButtonTheme
+              // minimumSize is Size.fromHeight(48) = infinite width.
+              // Dialog actions lay out in a row, so this button must
+              // declare its own finite size or it gets an invalid
+              // infinite-width constraint.
+              minimumSize: const Size(64, 48),
             ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Run',
@@ -477,6 +484,9 @@ class _AiChatScreenState extends State<AiChatScreen> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
+              // Finite size: see the 'Run' button above — the theme's
+              // filledButtonTheme minimumSize is an infinite width.
+              minimumSize: const Size(64, 48),
             ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Clear',
@@ -815,6 +825,17 @@ class _AiChatScreenState extends State<AiChatScreen> {
                 foregroundColor: Colors.white,
                 shape: const CircleBorder(),
                 padding: const EdgeInsets.all(12),
+                // The app theme's filledButtonTheme sets
+                // minimumSize: Size.fromHeight(48) — i.e. an INFINITE
+                // minimum width (the standard "full-width button"
+                // idiom). This circular send button lives in a Row, so
+                // it must declare its own finite size: without this,
+                // the button got BoxConstraints(w=Infinity, 48<=h) —
+                // a debug assert, and in release a degenerate layout
+                // (button paints nothing, the text field is squeezed
+                // to zero width and balloons to maxLines tall).
+                // See test/ai_chat_composer_test.dart.
+                minimumSize: const Size(48, 48),
               ),
               onPressed:
                   (_loggedIn && !_sending) ? _sendMessage : null,
