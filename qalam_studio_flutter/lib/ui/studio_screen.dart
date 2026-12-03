@@ -2708,6 +2708,32 @@ class _StudioScreenState extends State<StudioScreen>
     _scheduleAutosave();
   }
 
+  /// Round-3: explicit bring-forward / send-backward (research
+  /// §8 #9 — overlapping z-order is what makes a poster look
+  /// designed: florals and balloons breaking the frame edge).
+  /// Drag-reorder in the Layers panel already exists; these are the
+  /// one-tap equivalent for the same list. [delta] +1 moves toward
+  /// the front (later in [_page.layers] = painted later = on top),
+  /// −1 toward the back. The canvas background, if any, is pinned
+  /// at index 0 and can never be crossed.
+  void _moveLayer(DesignLayer layer, int delta) {
+    if (delta == 0 || layer.isCanvasBackground) return;
+    final idx = _page.layers.indexWhere((l) => l.id == layer.id);
+    if (idx < 0) return;
+    final minIdx =
+        _page.layers.isNotEmpty && _page.layers.first.isCanvasBackground
+            ? 1
+            : 0;
+    final target = (idx + delta).clamp(minIdx, _page.layers.length - 1);
+    if (target == idx) return;
+    _pushUndoSnapshot(label: delta > 0 ? 'Bring forward' : 'Send backward');
+    setState(() {
+      final item = _page.layers.removeAt(idx);
+      _page.layers.insert(target, item);
+    });
+    _scheduleAutosave();
+  }
+
   /// Confirm before deleting a layer, mirroring _confirmDeleteProject.
   Future<bool> _confirmDeleteLayer(DesignLayer l) async {
     final confirmed = await showDialog<bool>(
@@ -6375,6 +6401,21 @@ class _StudioScreenState extends State<StudioScreen>
                       _scheduleAutosave();
                     },
                   ),
+                  // Round-3: one-tap z-order (same list the drag
+                  // handle reorders). Up in this list = toward the
+                  // front of the canvas.
+                  if (!l.isCanvasBackground) ...[
+                    _compactLayerIcon(
+                      Icons.arrow_upward_rounded,
+                      'Bring forward',
+                      () => _moveLayer(l, 1),
+                    ),
+                    _compactLayerIcon(
+                      Icons.arrow_downward_rounded,
+                      'Send backward',
+                      () => _moveLayer(l, -1),
+                    ),
+                  ],
                   // Phase 2 (M7): Lock / Delete live ONLY in the
                   // selected-layer action bar — not in the rows.
                 ],
@@ -6677,6 +6718,20 @@ class _StudioScreenState extends State<StudioScreen>
               onChangeEnd: (_) => _endLiveLayerChange(),
               detents: const <double>[0],
             ),
+          // Line Height (round-3 pro posters, research §3 + §8 #7):
+          // Nastaliq is tall and needs ~2.3, tight display type wants
+          // ~1.0 — templates rely on it, and the font picker only
+          // sets a per-font default. Shown for RTL too: this is the
+          // control that makes Arabic calligraphy readable.
+          _SliderRow(
+            'Line Height',
+            layer.lineHeight,
+            0.8,
+            3.0,
+            (v) => _liveLayerChange(() => layer.lineHeight = v),
+            onChangeEnd: (_) => _endLiveLayerChange(),
+            detents: <double>[_lineHeightForFont(layer.fontFamily)],
+          ),
         ],
         _textSectionHeader(
           index: 3,
@@ -7702,6 +7757,18 @@ class _StudioScreenState extends State<StudioScreen>
       const Color(0xFF2563EB),
       Colors.transparent,
     ];
+    // Gradient stops: same palette minus transparent (a transparent
+    // stop is legal in JSON but confusing as a picker choice), plus
+    // gold for foil gradients (research §2).
+    final gradientPalette = <Color>[
+      const Color(0xFF111317),
+      const Color(0xFFFFFFFF),
+      _amber,
+      const Color(0xFFD4AF37),
+      const Color(0xFF10B981),
+      const Color(0xFFE11D48),
+      const Color(0xFF2563EB),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -7762,7 +7829,14 @@ class _StudioScreenState extends State<StudioScreen>
             final sel = layer.textColor.value == c.value;
             return GestureDetector(
               onTap: () {
-                setState(() => layer.textColor = c);
+                setState(() {
+                  layer.textColor = c;
+                  // Gradient on: the fill colour is the gradient's
+                  // start stop (and the solid fallback when off).
+                  if (layer.hasShapeGradient) {
+                    layer.shapeGradientColors[0] = c;
+                  }
+                });
                 _scheduleAutosave();
               },
               child: Container(
@@ -7782,6 +7856,96 @@ class _StudioScreenState extends State<StudioScreen>
             );
           }).toList(),
         ),
+        const SizedBox(height: 10),
+        // Round-3 pro posters (research §8 #1): gradient fill.
+        // Professional backgrounds, gold foil, glows and scrims are
+        // gradients — never one flat colour. Two stops are editable
+        // here; the server parser may emit a third stop, which is
+        // kept and painted (only stops 1–2 are edited in the UI).
+        // Fill Color above sets the start stop while this is on.
+        SizedBox(
+          height: 48,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text('Gradient Fill',
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: _textColor)),
+              ),
+              Switch(
+                value: layer.hasShapeGradient,
+                activeColor: _amber,
+                onChanged: (on) {
+                  setState(() {
+                    if (on) {
+                      final start = layer.textColor.alpha > 0
+                          ? layer.textColor
+                          : _amber;
+                      layer.shapeGradientColors = [start, Colors.white];
+                    } else {
+                      layer.shapeGradientColors = [];
+                    }
+                  });
+                  _scheduleAutosave();
+                },
+              ),
+            ],
+          ),
+        ),
+        if (layer.hasShapeGradient) ...[
+          Text('Gradient Start',
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: _subColor)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 10,
+            children: gradientPalette
+                .map((c) => _gradientStopSwatch(layer, c, 0))
+                .toList(),
+          ),
+          const SizedBox(height: 10),
+          Text('Gradient End',
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: _subColor)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 10,
+            children: gradientPalette
+                .map((c) => _gradientStopSwatch(layer, c, 1))
+                .toList(),
+          ),
+          const SizedBox(height: 10),
+          Text('Gradient Direction',
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: _subColor)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              ('vertical', 'Vertical'),
+              ('horizontal', 'Horizontal'),
+              ('diagonal', 'Diagonal'),
+            ].map((d) {
+              return _choicePill(
+                label: d.$2,
+                selected: layer.shapeGradientDirection == d.$1,
+                onTap: () {
+                  setState(() => layer.shapeGradientDirection = d.$1);
+                  _scheduleAutosave();
+                },
+              );
+            }).toList(),
+          ),
+        ],
         const SizedBox(height: 10),
         Text('Border Color',
             style: TextStyle(
@@ -8142,6 +8306,42 @@ class _StudioScreenState extends State<StudioScreen>
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// Round-3: one gradient-stop swatch for a shape layer. Tapping
+  /// sets stop [stopIndex] (0 = start, 1 = end); the start stop also
+  /// updates the solid fill colour, so turning the gradient off
+  /// keeps the same base colour.
+  Widget _gradientStopSwatch(DesignLayer layer, Color c, int stopIndex) {
+    final colors = layer.shapeGradientColors;
+    final selected =
+        stopIndex < colors.length && colors[stopIndex].value == c.value;
+    return GestureDetector(
+      onTap: () {
+        setState(() {
+          final next = List<Color>.from(layer.shapeGradientColors);
+          while (next.length <= stopIndex) {
+            next.add(Colors.white);
+          }
+          next[stopIndex] = c;
+          layer.shapeGradientColors = next;
+          if (stopIndex == 0) layer.textColor = c;
+        });
+        _scheduleAutosave();
+      },
+      child: Container(
+        width: 30,
+        height: 30,
+        margin: const EdgeInsets.all(5),
+        decoration: BoxDecoration(
+          color: c,
+          shape: BoxShape.circle,
+          border: Border.all(
+              color: selected ? _amber : _borderColor,
+              width: selected ? 3 : 1.2),
         ),
       ),
     );
