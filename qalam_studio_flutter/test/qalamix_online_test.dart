@@ -23,8 +23,10 @@ import 'package:qalam_studio/ui/templates_screen.dart';
 class FakeTransport implements QalamixTransport {
   final Map<String, (int, String)> jsonResponses = {};
   final Map<String, (int, List<int>)> downloadResponses = {};
-  final List<(String, Uri, Map<String, String>?)> requests = [];
+  final Map<String, (int, List<int>)> uploadResponses = {};
+  final List<(String, Uri, Map<String, String>?, String?)> requests = [];
   final List<(Uri, Map<String, String>?)> downloads = [];
+  final List<(Uri, Map<String, String>?, String, List<int>)> uploads = [];
 
   @override
   Future<(int, String)> request(
@@ -33,7 +35,7 @@ class FakeTransport implements QalamixTransport {
     Map<String, String>? headers,
     String? body,
   }) async {
-    requests.add((method, uri, headers));
+    requests.add((method, uri, headers, body));
     final key = '$method $uri';
     final response = jsonResponses[key];
     if (response == null) return (404, '{"error":"not found"}');
@@ -47,6 +49,20 @@ class FakeTransport implements QalamixTransport {
   }) async {
     downloads.add((uri, headers));
     final response = downloadResponses[uri.toString()];
+    if (response == null) return (404, <int>[]);
+    return response;
+  }
+
+  @override
+  Future<(int, List<int>)> upload(
+    Uri uri, {
+    Map<String, String>? headers,
+    required String fieldName,
+    required String fileName,
+    required List<int> bytes,
+  }) async {
+    uploads.add((uri, headers, fieldName, bytes));
+    final response = uploadResponses[uri.toString()];
     if (response == null) return (404, <int>[]);
     return response;
   }
@@ -389,6 +405,179 @@ void main() {
       final bytes = await api.downloadSticker(sticker);
       expect(bytes, <int>[9, 9, 9]);
       expect(transport.downloads.single.$2, isNull);
+    });
+  });
+
+  group('QalamixApi AI tools (server-side, Dec 2026)', () {
+    late FakeTransport transport;
+    late QalamixApi api;
+
+    setUp(() {
+      transport = FakeTransport();
+      api = QalamixApi(transport: transport);
+    });
+
+    test('removeBackground uploads image field with Bearer token', () async {
+      transport.uploadResponses[
+              'https://api.traceverisys.com/api/qalamix/ai/remove-background'] =
+          (200, <int>[0x89, 0x50, 0x4E, 0x47, 1, 2, 3]);
+      final png = await api.removeBackground(
+        Uint8List.fromList(<int>[9, 9, 9]),
+        token: 'jwt-1',
+      );
+      expect(png, <int>[0x89, 0x50, 0x4E, 0x47, 1, 2, 3]);
+      final upload = transport.uploads.single;
+      expect(upload.$3, 'image');
+      expect(upload.$4, <int>[9, 9, 9]);
+      expect(upload.$2?['Authorization'], 'Bearer jwt-1');
+    });
+
+    test('removeBackground without a token throws before any request',
+        () async {
+      expect(
+        () => api.removeBackground(Uint8List.fromList(<int>[1])),
+        throwsA(isA<QalamixApiException>().having(
+          (e) => e.message,
+          'message',
+          'Log in to use this AI feature.',
+        )),
+      );
+      expect(transport.uploads, isEmpty);
+    });
+
+    test('removeBackground surfaces the server error message', () async {
+      transport.uploadResponses[
+              'https://api.traceverisys.com/api/qalamix/ai/remove-background'] =
+          (429, utf8.encode('{"error":"AI limit reached for today"}'));
+      expect(
+        () => api.removeBackground(
+          Uint8List.fromList(<int>[1]),
+          token: 'jwt-1',
+        ),
+        throwsA(isA<QalamixApiException>().having(
+          (e) => e.message,
+          'message',
+          'AI limit reached for today',
+        )),
+      );
+    });
+
+    test('removeBackground rejects a 2xx JSON error body', () async {
+      transport.uploadResponses[
+              'https://api.traceverisys.com/api/qalamix/ai/remove-background'] =
+          (200, utf8.encode('{"error":"no person found"}'));
+      expect(
+        () => api.removeBackground(
+          Uint8List.fromList(<int>[1]),
+          token: 'jwt-1',
+        ),
+        throwsA(isA<QalamixApiException>().having(
+          (e) => e.message,
+          'message',
+          'no person found',
+        )),
+      );
+    });
+
+    test('enhanceImage uploads to the enhance endpoint', () async {
+      transport.uploadResponses[
+              'https://api.traceverisys.com/api/qalamix/ai/enhance'] =
+          (200, <int>[0x89, 0x50, 0x4E, 0x47]);
+      final png = await api.enhanceImage(
+        Uint8List.fromList(<int>[5, 6]),
+        token: 'jwt-1',
+      );
+      expect(png, <int>[0x89, 0x50, 0x4E, 0x47]);
+      expect(transport.uploads.single.$1.toString(),
+          'https://api.traceverisys.com/api/qalamix/ai/enhance');
+    });
+
+    test('chat posts message + history and parses reply + calls', () async {
+      transport.jsonResponses[
+              'POST https://api.traceverisys.com/api/qalamix/ai/chat'] =
+          (200, jsonEncode(<String, dynamic>{
+            'reply': 'Done — background removed.',
+            'functionCalls': <dynamic>[
+              <String, dynamic>{
+                'name': 'removeBackground',
+                'args': <String, dynamic>{},
+              },
+            ],
+          }));
+      final reply = await api.chat(
+        'is photo ka background hata do',
+        history: <Map<String, dynamic>>[
+          <String, dynamic>{'role': 'user', 'content': 'hi'},
+          <String, dynamic>{'role': 'model', 'content': 'Hello!'},
+        ],
+        token: 'jwt-1',
+      );
+      expect(reply.reply, 'Done — background removed.');
+      expect(reply.functionCalls.single.name, 'removeBackground');
+      expect(reply.fromFaq, isFalse);
+      final sent = jsonDecode(transport.requests.single.$4 ?? '');
+      expect(sent['message'], 'is photo ka background hata do');
+      expect((sent['history'] as List).length, 2);
+      expect(transport.requests.single.$3?['Authorization'], 'Bearer jwt-1');
+    });
+
+    test('chat without a token throws before any request', () async {
+      expect(
+        () => api.chat('hello'),
+        throwsA(isA<QalamixApiException>()),
+      );
+      expect(transport.requests, isEmpty);
+    });
+
+    test('chat maps a bare 429 to the daily-limit message', () async {
+      transport.jsonResponses[
+              'POST https://api.traceverisys.com/api/qalamix/ai/chat'] =
+          (429, 'Server error (429).');
+      expect(
+        () => api.chat('hello', token: 'jwt-1'),
+        throwsA(isA<QalamixApiException>().having(
+          (e) => e.message,
+          'message',
+          'AI limit reached for today. Try again tomorrow.',
+        )),
+      );
+    });
+
+    test('chat flags FAQ replies from either response shape', () {
+      final fromFlag = AiChatReply.fromJson(<String, dynamic>{
+        'reply': 'Premium costs…',
+        'fromFaq': true,
+      });
+      expect(fromFlag.fromFaq, isTrue);
+      final fromSource = AiChatReply.fromJson(<String, dynamic>{
+        'reply': 'Premium costs…',
+        'source': 'faq',
+      });
+      expect(fromSource.fromFaq, isTrue);
+      final plain = AiChatReply.fromJson(<String, dynamic>{
+        'reply': 'Hello!',
+      });
+      expect(plain.fromFaq, isFalse);
+    });
+
+    test('faqs parses the list and skips incomplete entries', () async {
+      transport.jsonResponses[
+              'GET https://api.traceverisys.com/api/qalamix/ai/faqs'] =
+          (200, jsonEncode(<dynamic>[
+            <String, dynamic>{
+              'id': 'f1',
+              'question': 'Is Qalamix free?',
+              'answer': 'Yes, with premium extras.',
+            },
+            <String, dynamic>{
+              'id': 'f2',
+              'question': '',
+              'answer': 'No question, skipped.',
+            },
+          ]));
+      final faqs = await api.faqs(token: 'jwt-1');
+      expect(faqs.map((f) => f.id), ['f1']);
+      expect(faqs.single.question, 'Is Qalamix free?');
     });
   });
 

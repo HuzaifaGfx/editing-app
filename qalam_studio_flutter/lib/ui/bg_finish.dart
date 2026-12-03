@@ -8,7 +8,7 @@
 /// This widget is selection state + callbacks only. The actual compositing
 /// uses the existing export/canvas pipeline: the coordinator takes the
 /// [BackgroundFinish] from [onFinishChanged] and composites the cutout
-/// (transparent PNG from `removeBackgroundOffline`) onto the chosen
+/// (transparent PNG from the AI remover) onto the chosen
 /// background when exporting. Nothing here writes pixels.
 ///
 /// Wiring (coordinator):
@@ -104,7 +104,7 @@ class BackgroundFinishStrip extends StatefulWidget {
     required this.onFinishChanged,
   });
 
-  /// Transparent PNG bytes from `removeBackgroundOffline`; null shows a
+  /// Transparent PNG bytes from the AI remover; null shows a
   /// placeholder cutout.
   final Uint8List? cutoutBytes;
 

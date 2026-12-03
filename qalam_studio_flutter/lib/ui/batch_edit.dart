@@ -16,7 +16,7 @@
 /// (`_applyBatchEdit` / `_applyBatchRequestToProject` in
 /// `studio_screen.dart`) applies the chosen preset's real
 /// [FilterSettings] to every image layer, resizes the page to the chosen
-/// dimensions, runs the real ML Kit background remover for the
+/// dimensions, runs the real AI background remover for the
 /// 'Remove BG' preset, saves each project, and reports honest per-photo
 /// progress. It runs in the FOREGROUND, sequentially, one project at a
 /// time — there is no background queue, and the sheet does not pretend
@@ -125,7 +125,7 @@ class BatchEditSheet extends StatefulWidget {
   final bool isPro;
 
   /// Fires with the collected choices. The coordinator runs the real
-  /// foreground batch (preset + resize + optional ML Kit BG removal,
+  /// foreground batch (preset + resize + optional AI BG removal,
   /// one project at a time, with honest progress).
   final void Function(BatchEditRequest request) onApply;
 
