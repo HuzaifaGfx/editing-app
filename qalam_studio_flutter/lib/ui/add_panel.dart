@@ -36,6 +36,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../online/qalamix_api.dart';
+
 const Color _amber = Color(0xFFF59E0B);
 
 /// Built-in sticker. Either a text [glyph] or a painted [shape] is shown.
@@ -338,12 +340,24 @@ class AddPanel extends StatefulWidget {
     required this.onAddQuote,
     required this.onMakeCutout,
     this.onCutoutSaved,
+    this.onlineStickers = const <QalamixRemoteSticker>[],
+    this.onAddOnlineSticker,
   });
 
   /// Latest cutout PNG from the coordinator's BG-remover run. When a new
   /// one arrives the panel shows it under My stickers and fires
   /// [onCutoutSaved] once.
   final Uint8List? cutoutBytes;
+
+  /// Server stickers (last known list, cached offline). Empty when the
+  /// server has none or has never been reached — the panel then shows
+  /// only the built-in stickers, exactly as before.
+  final List<QalamixRemoteSticker> onlineStickers;
+
+  /// Tap on an online sticker. The coordinator downloads the file on
+  /// demand (cached on device afterwards) and inserts it as an image
+  /// layer. Null hides nothing — the section just does nothing on tap.
+  final void Function(QalamixRemoteSticker sticker)? onAddOnlineSticker;
 
   final void Function(StickerData data) onAddSticker;
 
@@ -518,6 +532,82 @@ class _AddPanelState extends State<AddPanel> {
               child: Image.memory(widget.cutoutBytes!,
                   fit: BoxFit.contain, cacheWidth: 216, cacheHeight: 216),
             ),
+          ),
+        ],
+        // Online stickers from the server (cached list; files download
+        // on demand). Shown after the built-in grid so offline use is
+        // untouched — when the list is empty this section vanishes.
+        if (widget.onlineStickers.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          const Text(
+            'Online stickers',
+            style: TextStyle(
+              fontFamily: 'PlusJakartaSans',
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: Colors.black54,
+            ),
+          ),
+          const SizedBox(height: 6),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: 2.4,
+            ),
+            itemCount: widget.onlineStickers.length,
+            itemBuilder: (context, index) {
+              final sticker = widget.onlineStickers[index];
+              final thumbnailUrl = sticker.thumbnailUrl;
+              return InkWell(
+                onTap: () => widget.onAddOnlineSticker?.call(sticker),
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.04),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 40,
+                        height: 40,
+                        child: thumbnailUrl != null && thumbnailUrl.isNotEmpty
+                            ? Image.network(
+                                thumbnailUrl,
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, __, ___) => const Icon(
+                                  Icons.image_outlined,
+                                  size: 28,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.image_outlined,
+                                size: 28,
+                              ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          sticker.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'PlusJakartaSans',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ],
       ],

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../models/design_project.dart';
+import '../online/qalamix_api.dart';
 import 'design_system.dart';
 import 'home_polish.dart';
 import 'motion.dart';
@@ -39,6 +40,11 @@ class QalamixHomeScreen extends StatelessWidget {
     required this.onOpenDocsTools,
     required this.onFontPicker,
     required this.onNotificationsTap,
+    this.onAccountTap,
+    this.accountInitial = 'H',
+    this.announcements = const <QalamixAnnouncement>[],
+    this.onAnnouncementTap,
+    this.onDismissAnnouncement,
     this.onOpenPaperMaker,
     this.onShopPhoto,
     this.onEidPost,
@@ -75,6 +81,24 @@ class QalamixHomeScreen extends StatelessWidget {
 
   final VoidCallback onFontPicker;
   final VoidCallback onNotificationsTap;
+
+  /// Account entry: the avatar opens the login / register / account
+  /// screen. Null keeps the avatar decorative (as before).
+  final VoidCallback? onAccountTap;
+
+  /// Letter shown in the avatar circle ('H' when logged out, the
+  /// user's initial when logged in).
+  final String accountInitial;
+
+  /// Latest server announcements. When non-empty the first one is
+  /// shown as a banner under the search bar; tap opens the full list.
+  final List<QalamixAnnouncement> announcements;
+
+  /// Banner tap — the coordinator opens the announcements sheet.
+  final VoidCallback? onAnnouncementTap;
+
+  /// Banner close — the coordinator hides it for this session.
+  final VoidCallback? onDismissAnnouncement;
 
   /// Job-first entries. Null falls back to the existing flows
   /// (see the class doc): Shop photo → [onRemoveBackground],
@@ -161,6 +185,10 @@ class QalamixHomeScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           _buildSearchBar(context),
+          if (announcements.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _buildAnnouncementBanner(context),
+          ],
           const SizedBox(height: 12),
           _buildJobEntries(context),
           const SizedBox(height: 12),
@@ -309,6 +337,68 @@ class QalamixHomeScreen extends StatelessWidget {
     );
   }
 
+  /// Latest announcement as a banner: amber-tinted card with the
+  /// title, tap to open the full list, ✕ to hide it for the session.
+  Widget _buildAnnouncementBanner(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final latest = announcements.first;
+    return Material(
+      color: Colors.transparent,
+      clipBehavior: Clip.antiAlias,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onAnnouncementTap,
+        child: Container(
+          width: double.infinity,
+          padding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF59E0B).withOpacity(0.12),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: const Color(0xFFF59E0B).withOpacity(0.35),
+            ),
+          ),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.campaign_rounded,
+                size: 20,
+                color: Color(0xFFB45309),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  latest.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: colorScheme.onSurface,
+                  ),
+                ),
+              ),
+              if (onDismissAnnouncement != null)
+                InkWell(
+                  onTap: onDismissAnnouncement,
+                  borderRadius: BorderRadius.circular(16),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 16,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Mockup app top bar: logo left; bell + avatar "H" right.
   /// Phase E: the bell keeps its 36px visual circle but gets a 48px
   /// hit area; the avatar is decorative only (no tap — it used to open
@@ -354,11 +444,15 @@ class QalamixHomeScreen extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 8),
-        const SizedBox(
-          width: 48,
-          height: 48,
-          child: Center(
-            child: _AvatarCircle(),
+        InkWell(
+          onTap: onAccountTap,
+          borderRadius: BorderRadius.circular(24),
+          child: SizedBox(
+            width: 48,
+            height: 48,
+            child: Center(
+              child: _AvatarCircle(letter: accountInitial),
+            ),
           ),
         ),
       ],
@@ -951,12 +1045,13 @@ class _BellCircle extends StatelessWidget {
   }
 }
 
-/// Avatar visual: 34px amber-gradient "H" circle. Decorative only —
-/// it has no tap target (Phase E: the old Docs Tools tap was a
-/// mislabelled affordance). The 48px box in [_buildTopBar] only
-/// centres it next to the bell.
+/// Avatar visual: 34px amber-gradient circle with the user's
+/// initial (or "H" when logged out). Tappable when the coordinator
+/// passes [onAccountTap] — it opens the account screen.
 class _AvatarCircle extends StatelessWidget {
-  const _AvatarCircle();
+  const _AvatarCircle({this.letter = 'H'});
+
+  final String letter;
 
   @override
   Widget build(BuildContext context) {
@@ -972,9 +1067,9 @@ class _AvatarCircle extends StatelessWidget {
         ),
       ),
       alignment: Alignment.center,
-      child: const Text(
-        'H',
-        style: TextStyle(
+      child: Text(
+        letter,
+        style: const TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w800,
           color: Colors.white,

@@ -21,7 +21,11 @@ import '../engine/filter_matrix.dart';
 import '../engine/layer_canvas.dart';
 import '../main.dart';
 import '../models/design_project.dart';
+import '../online/qalamix_api.dart';
+import '../online/qalamix_session.dart';
 import '../storage/local_project_store.dart';
+import 'announcements_sheet.dart';
+import 'auth_screen.dart';
 import 'image_crop_sheet.dart';
 import 'add_panel.dart';
 import 'adjust_panel.dart';
@@ -498,6 +502,12 @@ class _StudioScreenState extends State<StudioScreen>
   bool _looksSheetOpen = false;
   bool _isMeasuringCache = false;
   int _cacheSizeBytes = 0;
+  // Online backend (3 Dec): the session singleton owns the login
+  // state and the cached server lists. The coordinator only listens
+  // and rebuilds — see _restoreOnlineSession / _onOnlineDataChanged.
+  // `_dismissedAnnouncementId` hides the Home banner for this run
+  // only (the full list stays behind the bell).
+  String? _dismissedAnnouncementId;
   BackgroundFinish _bgFinish =
       const BackgroundFinish(background: BackgroundChoice.transparent);
   File? _compareOriginalFile;
@@ -586,6 +596,13 @@ class _StudioScreenState extends State<StudioScreen>
     _loadSignSealDraft();
     _loadInstalledCustomFonts();
     _loadExportDefaults();
+    // Online backend: restore the stored login (validates the token
+    // with /me when online) and refresh the server lists in the
+    // background. Best-effort — offline the app just keeps working.
+    QalamixSession.instance.user.addListener(_onOnlineDataChanged);
+    QalamixSession.instance.onlineDataVersion
+        .addListener(_onOnlineDataChanged);
+    unawaited(_restoreOnlineSession());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Template-first onboarding (mockup screen ㉔) is the first-launch
       // experience now. The Quick Guide auto-show stays killed — the
@@ -624,6 +641,9 @@ class _StudioScreenState extends State<StudioScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    QalamixSession.instance.user.removeListener(_onOnlineDataChanged);
+    QalamixSession.instance.onlineDataVersion
+        .removeListener(_onOnlineDataChanged);
     _autosaveTimer?.cancel();
     _signSealAutosaveTimer?.cancel();
     _saveHudTimer?.cancel();
@@ -2169,11 +2189,14 @@ class _StudioScreenState extends State<StudioScreen>
         savedLocation != null &&
         tmpPathForShare != null &&
         mounted) {
-      // Soft paywall trigger: only fires after the 2nd export ever.
-      unawaited(PaywallTriggers.showAfterExport(
-        context,
-        onChoosePlan: _onChoosePlan,
-      ));
+      // Soft paywall trigger: only fires after the 2nd export ever —
+      // and never for a premium user (their Pro is already active).
+      if (!QalamixSession.instance.isPremium) {
+        unawaited(PaywallTriggers.showAfterExport(
+          context,
+          onChoosePlan: _onChoosePlan,
+        ));
+      }
       final hasPhoto = _page.layers.any((l) => l.type == LayerType.image);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -2195,10 +2218,13 @@ class _StudioScreenState extends State<StudioScreen>
       );
     }
     if (shareOnly && tmpPathForShare != null && mounted) {
-      unawaited(PaywallTriggers.showAfterExport(
-        context,
-        onChoosePlan: _onChoosePlan,
-      ));
+      // Same premium skip as above: no paywall nag for Pro users.
+      if (!QalamixSession.instance.isPremium) {
+        unawaited(PaywallTriggers.showAfterExport(
+          context,
+          onChoosePlan: _onChoosePlan,
+        ));
+      }
     }
   }
 
@@ -4007,11 +4033,334 @@ class _StudioScreenState extends State<StudioScreen>
   }
 
   /// PRO crown button (Docs hub PRO pill): soft paywall trigger.
+  /// A premium user never sees the paywall — their Pro is already
+  /// active on the account, so they get a confirmation instead.
   void _showProPaywall() {
+    if (QalamixSession.instance.isPremium) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Qalamix PRO is already active on your account.'),
+        ),
+      );
+      return;
+    }
     unawaited(PaywallTriggers.showFromCrown(
       context,
       onChoosePlan: _onChoosePlan,
     ));
+  }
+
+  // ------------------------------------------------------------------
+  // Online backend wiring (3 Dec).
+  // ------------------------------------------------------------------
+
+  /// Restores the stored login and refreshes the server lists.
+  /// Runs once at startup; the session listeners rebuild Home /
+  /// Templates when the data lands.
+  Future<void> _restoreOnlineSession() async {
+    await QalamixSession.instance.restore();
+    if (mounted) setState(() {});
+  }
+
+  /// Session changed (login / logout / lists refreshed) — rebuild.
+  void _onOnlineDataChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Announcements the Home banner may show (the dismissed one is
+  /// hidden for this run; the bell still lists everything).
+  List<QalamixAnnouncement> get _visibleAnnouncements {
+    final dismissed = _dismissedAnnouncementId;
+    return QalamixSession.instance.announcements
+        .where((a) => a.id != dismissed)
+        .toList();
+  }
+
+  /// Avatar letter: the user's initial when logged in, 'H' otherwise.
+  String get _accountInitial {
+    final user = QalamixSession.instance.user.value;
+    final name = user?.name.trim() ?? '';
+    if (name.isNotEmpty) return name.characters.first.toUpperCase();
+    final email = user?.email.trim() ?? '';
+    if (email.isNotEmpty) return email[0].toUpperCase();
+    return 'H';
+  }
+
+  /// Opens the account screen (login / register, or the logged-in
+  /// account). Refreshes premium-gated UI when anything changed.
+  Future<void> _openAccountScreen() async {
+    final changed = await showAccountScreen(context);
+    if (changed && mounted) setState(() {});
+  }
+
+  /// Opens the announcements sheet (Home bell / banner tap).
+  void _showAnnouncements() {
+    unawaited(showAnnouncementsSheet(
+      context,
+      QalamixSession.instance.announcements,
+    ));
+  }
+
+  /// Uses a server template: premium templates are gated (free users
+  /// get the paywall prompt — the lock is checked in the Templates
+  /// screen too, this is the second check at the point of use, and
+  /// the session enforces a third one in the download flow itself).
+  /// The file downloads on demand into app-private storage,
+  /// XOR-obfuscated, and is cached there afterwards.
+  Future<void> _useRemoteTemplate(QalamixRemoteTemplate template) async {
+    if (template.isPremium && !QalamixSession.instance.isPremium) {
+      unawaited(PaywallTriggers.showIfLockedFeature(
+        context,
+        onChoosePlan: _onChoosePlan,
+      ));
+      return;
+    }
+    try {
+      await QalamixSession.instance.downloadTemplateFile(template);
+      if (!mounted) return;
+      await _openDownloadedTemplateFile(template);
+    } on QalamixApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not download this template. Try again.'),
+        ),
+      );
+    }
+  }
+
+  /// Opens a downloaded template file as a new project when it is a
+  /// raster image (PNG / JPG / GIF / WebP). Server templates are
+  /// currently SVG artwork (3 Dec) — Flutter cannot decode SVG
+  /// without a renderer, so those stay cached on the device and the
+  /// user gets an honest note instead of a broken canvas.
+  ///
+  /// Protection note: the template file on disk is XOR-obfuscated —
+  /// it is de-obfuscated only in memory here
+  /// ([QalamixSession.readTemplateBytes]). A raster template opened
+  /// as a project is persisted as the project's own photo asset in
+  /// `qalamix_images/` (app-private storage, like any picked photo):
+  /// the plain bytes pass through a throwaway temp file that is
+  /// deleted right after. The template file itself is never shared,
+  /// exported, or saved to the gallery as a template.
+  Future<void> _openDownloadedTemplateFile(
+    QalamixRemoteTemplate template,
+  ) async {
+    final bytes =
+        await QalamixSession.instance.readTemplateBytes(template);
+    final name = template.name;
+    final isRaster = _isRasterImageBytes(bytes);
+    if (!isRaster) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '"$name" downloaded and saved on this device.',
+          ),
+        ),
+      );
+      return;
+    }
+    final tmpDir = await getTemporaryDirectory();
+    final tmpFile = File(p.join(
+      tmpDir.path,
+      'tpl_${DateTime.now().microsecondsSinceEpoch}${_rasterExtension(bytes)}',
+    ));
+    await tmpFile.writeAsBytes(bytes);
+    final permanentPath = await _persistPickedImageOffline(tmpFile.path);
+    try {
+      await tmpFile.delete();
+    } catch (_) {}
+    final storedBytes = await File(permanentPath).readAsBytes();
+    final dims = await _imageDimensionsFromBytes(storedBytes);
+    var natW = dims?.$1 ?? 1080;
+    var natH = dims?.$2 ?? 1080;
+    final longestSide = math.max(natW, natH);
+    if (longestSide > 2048) {
+      final factor = 2048 / longestSide;
+      natW *= factor;
+      natH *= factor;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final layerId = 'img_${DateTime.now().microsecondsSinceEpoch}';
+    final fresh = DesignProject(
+      id: 'proj_tpl_online_$now',
+      name: name,
+      updatedAt: now,
+      pages: [
+        DocumentPage(
+          id: 'page_1',
+          title: 'Design 1',
+          width: natW,
+          height: natH,
+          backgroundColor: const Color(0xFFFAF9F6),
+          layers: [
+            DesignLayer(
+              id: layerId,
+              name: 'Template',
+              type: LayerType.image,
+              x: 0,
+              y: 0,
+              width: natW,
+              height: natH,
+              isCanvasBackground: true,
+              aspectLocked: false,
+              objectFit: BoxFit.cover,
+              localImagePath: permanentPath,
+            ),
+          ],
+        ),
+      ],
+    );
+    await LocalProjectStore.instance.saveProject(fresh);
+    final list = await LocalProjectStore.instance.loadAllProjects();
+    if (!mounted) return;
+    setState(() {
+      _projects = list;
+      _project = fresh;
+      _pageIndex = 0;
+      _selectedLayerId = null;
+      _panelKind = null;
+      _sheetExpanded = false;
+      _sheetTall = false;
+      _clearUndoHistory();
+      _compareActive = false;
+      _compareOriginalFile = null;
+      _studioEntrySnapshot = (0, fresh.encode());
+      _inStudio = true;
+    });
+    unawaited(_generateAndCacheProjectThumb(fresh));
+    await _showCoachMarksIfNeeded();
+  }
+
+  /// File extension matching the raster magic bytes ('.png' / '.jpg' /
+  /// '.gif' / '.webp'). Used only for the throwaway temp file a
+  /// raster template is persisted through — see
+  /// [_openDownloadedTemplateFile].
+  String _rasterExtension(List<int> bytes) {
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return '.png';
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return '.jpg';
+    }
+    if (bytes.length >= 6 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46) {
+      return '.gif';
+    }
+    return '.webp';
+  }
+
+  /// Magic-byte check for the raster formats Flutter can decode.
+  /// SVG (and anything else) returns false — see
+  /// [_openDownloadedTemplateFile].
+  bool _isRasterImageBytes(List<int> bytes) {
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return true; // PNG
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return true; // JPEG
+    }
+    if (bytes.length >= 6 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46) {
+      return true; // GIF
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return true; // WebP
+    }
+    return false;
+  }
+
+  /// Inserts a downloaded online sticker as an overlay image layer
+  /// (60% of page width, centred — same as a picked overlay photo).
+  Future<void> _addOnlineSticker(QalamixRemoteSticker sticker) async {
+    try {
+      final file =
+          await QalamixSession.instance.downloadStickerFile(sticker);
+      if (!mounted) return;
+      final bytes = await file.readAsBytes();
+      if (!_isRasterImageBytes(bytes)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '"${sticker.name}" downloaded — this file type cannot be placed on the canvas yet.',
+            ),
+          ),
+        );
+        return;
+      }
+      final permanentPath = await _persistPickedImageOffline(file.path);
+      final storedBytes = await File(permanentPath).readAsBytes();
+      final dims = await _imageDimensionsFromBytes(storedBytes);
+      final natW = dims?.$1 ?? 600;
+      final natH = dims?.$2 ?? 600;
+      final ratio = natW / (natH <= 0 ? 1 : natH);
+      final targetW = _page.width * 0.6;
+      final targetH = targetW / ratio;
+      final layer = DesignLayer(
+        id: 'img_${DateTime.now().microsecondsSinceEpoch}',
+        name: sticker.name,
+        type: LayerType.image,
+        x: (_page.width - targetW) / 2,
+        y: (_page.height - targetH) / 2,
+        width: targetW,
+        height: targetH,
+        localImagePath: permanentPath,
+        aspectLocked: true,
+        objectFit: BoxFit.cover,
+      );
+      _pushUndoSnapshot();
+      setState(() {
+        _page.layers.add(layer);
+        _selectedLayerId = layer.id;
+        _panelKind = _StudioPanel.advanced;
+        _sheetExpanded = true;
+        _sheetTall = false;
+      });
+      _scheduleAutosave();
+    } on QalamixApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not download this sticker. Try again.'),
+        ),
+      );
+    }
   }
 
   /// Full Settings screen (mockup screen ㉔). Cache size is measured
@@ -4061,7 +4410,10 @@ class _StudioScreenState extends State<StudioScreen>
           cacheSizeBytes: _cacheSizeBytes,
           onClearCache: () => unawaited(_clearCache()),
           isClearingCache: _isMeasuringCache,
-          isPro: false,
+          // Online backend: Pro reflects the server premium flag
+          // from /me. Offline / logged out → false (current preview
+          // behaviour, nothing is locked that was free before).
+          isPro: QalamixSession.instance.isPremium,
           onProTap: _showProPaywall,
           onRateTap: () {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -4620,6 +4972,14 @@ class _StudioScreenState extends State<StudioScreen>
           height: MediaQuery.of(ctx).size.height * 0.50,
           child: AddPanel(
             cutoutBytes: cutoutBytes,
+            // Online backend: server stickers (cached offline) appear
+            // in their own section; tapping one downloads the file on
+            // demand and inserts it as an image layer.
+            onlineStickers: QalamixSession.instance.remoteStickers,
+            onAddOnlineSticker: (sticker) {
+              Navigator.of(context).pop();
+              unawaited(_addOnlineSticker(sticker));
+            },
             onAddSticker: (data) {
               Navigator.of(context).pop();
               _addStickerLayer(data);
@@ -9203,12 +9563,18 @@ class _StudioScreenState extends State<StudioScreen>
       onEidPost: () => _useTemplate('eid-post'),
       onStatusPost: () => _createBlankProject(1080, 1920, 'WhatsApp Status'),
       onFontPicker: _openFontPickerForHome,
-      onNotificationsTap: () {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('You\u2019re all caught up — no new notifications'),
-          ),
-        );
+      onNotificationsTap: _showAnnouncements,
+      // Online backend: the avatar opens the account screen; the
+      // bell lists server announcements; the latest one banners Home.
+      onAccountTap: _openAccountScreen,
+      accountInitial: _accountInitial,
+      announcements: _visibleAnnouncements,
+      onAnnouncementTap: _showAnnouncements,
+      onDismissAnnouncement: () {
+        final visible = _visibleAnnouncements;
+        if (visible.isNotEmpty) {
+          setState(() => _dismissedAnnouncementId = visible.first.id);
+        }
       },
       onLearnTap: (title) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -9229,9 +9595,20 @@ class _StudioScreenState extends State<StudioScreen>
   }
 
   Widget _buildTemplatesView() {
+    final session = QalamixSession.instance;
     return QalamixTemplatesScreen(
       onUseTemplate: _useTemplate,
       onOpenTemplate: _openTemplateDetail,
+      // Online backend: server templates (cached offline) with the
+      // premium flag from /me. Offline / logged out → isPremiumUser
+      // is false and only the premium-flagged server templates lock;
+      // the bundled templates are untouched.
+      remoteTemplates: session.remoteTemplates,
+      isPremiumUser: session.isPremium,
+      onUseRemoteTemplate: (template) {
+        unawaited(_useRemoteTemplate(template));
+      },
+      onPremiumTemplateTap: (_) => _showProPaywall(),
     );
   }
 
