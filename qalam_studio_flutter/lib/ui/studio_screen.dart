@@ -10191,6 +10191,18 @@ class _StudioScreenState extends State<StudioScreen>
   /// background, stickers, templates) through tools. The screen asks
   /// the user before running any dangerous tool (delete).
   Future<void> _openAiChat() async {
+    // AI Chat lock (Dec 2026): locked until the next Play Store update.
+    // Flip kAiChatLocked in lib/ui/ai_chat_screen.dart to unlock.
+    // This is the only route to AiChatScreen, so guarding here locks
+    // the feature everywhere (Home tile included).
+    if (kAiChatLocked) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(kAiChatLockedMessage)),
+        );
+      }
+      return;
+    }
     final registry = AiToolRegistry(<String, AiToolHandler>{
       'removeBackground': (_) => _aiRemoveBackground(),
       'enhanceImage': (_) => _aiEnhanceImage(),

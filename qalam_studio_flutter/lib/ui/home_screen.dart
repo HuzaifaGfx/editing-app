@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/design_project.dart';
 import '../online/qalamix_api.dart';
+import 'ai_chat_screen.dart';
 import 'design_system.dart';
 import 'home_polish.dart';
 import 'motion.dart';
@@ -614,11 +615,27 @@ class QalamixHomeScreen extends StatelessWidget {
             index: 3,
             child: SpringScale(
               child: _BentoTile(
-                icon: Icons.chat_rounded,
+                icon: kAiChatLocked
+                    ? Icons.lock_rounded
+                    : Icons.chat_rounded,
                 title: 'AI Chat',
-                subtitle: 'Ask AI • Edit with chat',
+                subtitle: kAiChatLocked
+                    ? 'Locked • Coming in the next update'
+                    : 'Ask AI • Edit with chat',
                 tinted: true,
-                onTap: onAiChat!,
+                onTap: () {
+                  // AI Chat lock: while locked, tapping shows the
+                  // unlock message instead of opening the chat.
+                  if (kAiChatLocked) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(kAiChatLockedMessage),
+                      ),
+                    );
+                    return;
+                  }
+                  onAiChat!();
+                },
               ),
             ),
           ),
