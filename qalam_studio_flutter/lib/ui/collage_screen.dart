@@ -229,17 +229,23 @@ class _CollageScreenState extends State<CollageScreen> {
         Image.file(File(path),
             fit: BoxFit.cover, cacheWidth: 1080, cacheHeight: 1080),
         Positioned(
-          top: 4,
-          right: 4,
+          top: 0,
+          right: 0,
           child: GestureDetector(
             onTap: () => _removePhoto(index),
+            behavior: HitTestBehavior.opaque,
             child: Container(
-              padding: const EdgeInsets.all(4),
-              decoration: const BoxDecoration(
-                color: Colors.black54,
-                shape: BoxShape.circle,
+              padding: const EdgeInsets.all(11),
+              color: Colors.transparent,
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: const BoxDecoration(
+                  color: Colors.black54,
+                  shape: BoxShape.circle,
+                ),
+                child:
+                    const Icon(Icons.close, size: 14, color: Colors.white),
               ),
-              child: const Icon(Icons.close, size: 14, color: Colors.white),
             ),
           ),
         ),

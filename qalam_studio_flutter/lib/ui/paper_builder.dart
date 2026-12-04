@@ -14,6 +14,8 @@
 // S6: Question Bank — past questions, filter by subject + class +
 // type + search; tap adds a COPY to the current section.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
@@ -1299,13 +1301,6 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Preview'),
-        actions: [
-          if (paper != null)
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Back'),
-            ),
-        ],
       ),
       body: _error != null
           ? Center(child: Text(_error!))
@@ -1317,13 +1312,19 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(12),
-                        color: Colors.red.shade50,
+                        color: Theme.of(context).brightness ==
+                                Brightness.dark
+                            ? const Color(0xFFDC2626).withOpacity(0.16)
+                            : Colors.red.shade50,
                         child: Text(
                           'Marks check: total is ${paper.totalMarks} marks, '
                           'but the target is ${paper.targetMarks}. '
                           'The paper prints the computed total.',
                           style: TextStyle(
-                            color: Colors.red.shade800,
+                            color: Theme.of(context).brightness ==
+                                    Brightness.dark
+                                ? const Color(0xFFF87171)
+                                : Colors.red.shade800,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -1357,8 +1358,21 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                                 onPressed: _save,
                                 style: FilledButton.styleFrom(
                                   backgroundColor: QalamDesign.accent,
+                                  // Compact: three icon buttons share one
+                                  // row — the default 20px padding clipped
+                                  // the "Save PDF" label on narrow phones.
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  textStyle: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
-                                icon: const Icon(Icons.save_outlined),
+                                icon: const Icon(
+                                  Icons.save_outlined,
+                                  size: 18,
+                                ),
                                 label: const Text('Save PDF'),
                               ),
                             ),
@@ -1367,11 +1381,26 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                               child: FilledButton.tonalIcon(
                                 onPressed: _share,
                                 style: FilledButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  textStyle: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                  // Tonal buttons used to inherit the
+                                  // filled-button ink foreground over a
+                                  // dark-amber container — unreadable.
+                                  // Now an explicit onSecondaryContainer
+                                  // over the light-amber container.
                                   foregroundColor: Theme.of(context)
                                       .colorScheme
                                       .onSecondaryContainer,
                                 ),
-                                icon: const Icon(Icons.share_outlined),
+                                icon: const Icon(
+                                  Icons.share_outlined,
+                                  size: 18,
+                                ),
                                 label: const Text('Share'),
                               ),
                             ),
@@ -1380,10 +1409,22 @@ class _PaperPreviewScreenState extends State<PaperPreviewScreen> {
                               child: OutlinedButton.icon(
                                 onPressed: _print,
                                 style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  textStyle: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                  // Default foreground was primary amber
+                                  // (#F59E0B) on white — unreadable.
                                   foregroundColor:
                                       QalamDesign.accentText(context),
                                 ),
-                                icon: const Icon(Icons.print_outlined),
+                                icon: const Icon(
+                                  Icons.print_outlined,
+                                  size: 18,
+                                ),
                                 label: const Text('Print'),
                               ),
                             ),
@@ -1441,6 +1482,7 @@ class _BankSheet extends StatefulWidget {
 
 class _BankSheetState extends State<_BankSheet> {
   final _searchController = TextEditingController();
+  Timer? _searchDebounce;
   String? _subject;
   String? _className;
   PaperQuestionType? _type;
@@ -1459,8 +1501,14 @@ class _BankSheetState extends State<_BankSheet> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 400), _load);
   }
 
   Future<void> _loadSubjects() async {
@@ -1560,8 +1608,14 @@ class _BankSheetState extends State<_BankSheet> {
                       },
                     ),
             ),
-            onChanged: (_) => setState(() {}),
-            onSubmitted: (_) => _load(),
+            onChanged: (v) {
+              setState(() {});
+              _onSearchChanged(v);
+            },
+            onSubmitted: (_) {
+              _searchDebounce?.cancel();
+              _load();
+            },
           ),
         ),
         Padding(
@@ -1638,11 +1692,27 @@ class _BankSheetState extends State<_BankSheet> {
           child: _loading
               ? const Center(child: CircularProgressIndicator())
               : _questions.isEmpty
-                  ? const Center(
-                      child: Text(
-                        'No past questions yet.\nQuestions you save '
-                        'appear here automatically.',
-                        textAlign: TextAlign.center,
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          _searchController.text.trim().isNotEmpty ||
+                                  _subject != null ||
+                                  _className != null ||
+                                  _type != null
+                              ? 'No questions match — try a different '
+                                  'search or filter.'
+                              : 'No past questions yet.\nQuestions you '
+                                  'save appear here automatically.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                          ),
+                        ),
                       ),
                     )
                   : ListView.builder(

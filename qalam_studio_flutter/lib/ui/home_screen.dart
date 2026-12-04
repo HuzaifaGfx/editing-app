@@ -366,10 +366,10 @@ class QalamixHomeScreen extends StatelessWidget {
           ),
           child: Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.campaign_rounded,
                 size: 20,
-                color: Color(0xFFB45309),
+                color: QalamDesign.accentText(context),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -404,7 +404,7 @@ class QalamixHomeScreen extends StatelessWidget {
     );
   }
 
-  /// Mockup app top bar: logo left; bell + avatar "H" right.
+  /// App top bar: logo left; bell + avatar right.
   /// Phase E: the bell keeps its 36px visual circle but gets a 48px
   /// hit area; the avatar is decorative only (no tap — it used to open
   /// Docs Tools, a mislabelled affordance; Docs has one entry, More
@@ -464,7 +464,7 @@ class QalamixHomeScreen extends StatelessWidget {
     );
   }
 
-  /// Mockup search bar: 42px, radius 14, white bg, 1px #FDE68A border.
+  /// Search bar: 48px, radius 12, theme surface, amber-tinted border.
   /// Search itself lives on the Templates tab, so tapping goes there.
   Widget _buildSearchBar(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;

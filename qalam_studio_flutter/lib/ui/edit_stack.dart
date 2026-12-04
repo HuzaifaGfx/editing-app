@@ -146,7 +146,7 @@ class EditStackSheet extends StatelessWidget {
                 width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: Colors.black26,
+                  color: Theme.of(context).colorScheme.outlineVariant,
                   borderRadius: BorderRadius.circular(999),
                 ),
               ),
@@ -163,13 +163,17 @@ class EditStackSheet extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  'autosaved with the project • ${shown.length} of $maxSteps steps',
-                  style: TextStyle(
-                    fontFamily: 'PlusJakartaSans',
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: QalamDesign.muted(context),
+                Flexible(
+                  child: Text(
+                    'Session only • ${shown.length} of $maxSteps steps',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'PlusJakartaSans',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: QalamDesign.muted(context),
+                    ),
                   ),
                 ),
               ],
@@ -253,7 +257,7 @@ class EditStackSheet extends StatelessWidget {
               'Session-only until the 3 Dec schema change.',
               style: TextStyle(
                 fontFamily: 'PlusJakartaSans',
-                fontSize: 11,
+                fontSize: 12,
                 color: QalamDesign.muted(context),
               ),
             ),

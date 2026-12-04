@@ -314,7 +314,7 @@ class _QuickFillSheetState extends State<QuickFillSheet> {
                         '${widget.totalFieldCount} fields — edit the rest '
                         'on canvas.',
                         style: TextStyle(
-                          fontSize: 11.5,
+                          fontSize: 12,
                           fontWeight: FontWeight.w600,
                           color: colorScheme.onSurfaceVariant,
                         ),
@@ -441,7 +441,7 @@ class _QuickFillSheetState extends State<QuickFillSheet> {
                     Text(
                       'Same position & size kept',
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 12,
                         color: colorScheme.onSurfaceVariant,
                       ),
                     ),

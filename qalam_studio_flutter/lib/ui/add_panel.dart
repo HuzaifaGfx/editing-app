@@ -664,13 +664,17 @@ class _AddPanelState extends State<AddPanel> {
               ),
             ),
             const Spacer(),
-            Text(
-              'Allah & Prophet ﷺ names',
-              style: TextStyle(
-                fontFamily: 'PlusJakartaSans',
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: QalamDesign.muted(context),
+            Flexible(
+              child: Text(
+                'Allah & Prophet ﷺ names',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: QalamDesign.muted(context),
+                ),
               ),
             ),
           ],
@@ -776,6 +780,18 @@ class _AddPanelState extends State<AddPanel> {
           ),
         ),
         const SizedBox(height: 6),
+        if (shown.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Text(
+              'No shayari matches "$_quoteQuery".',
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                fontSize: 12,
+                color: QalamDesign.muted(context),
+              ),
+            ),
+          ),
         for (final quote in shown)
           InkWell(
             onTap: () => widget.onAddQuote(quote.urdu),
@@ -833,9 +849,9 @@ class _AddPanelState extends State<AddPanel> {
       children: [
         Row(
           children: [
-            _tabButton(0, '✿ Stickers'),
-            _tabButton(1, '✒ Calligraphy'),
-            _tabButton(2, '❝ Quotes'),
+            _tabButton(0, 'Stickers'),
+            _tabButton(1, 'Calligraphy'),
+            _tabButton(2, 'Quotes'),
           ],
         ),
         const SizedBox(height: 12),
@@ -858,8 +874,12 @@ class _AddPanelState extends State<AddPanel> {
             ),
             child: Row(
               children: [
-                Text('✂️', style: TextStyle(fontSize: 18)),
-                SizedBox(width: 10),
+                Icon(
+                  Icons.content_cut_rounded,
+                  size: 18,
+                  color: QalamDesign.accentText(context),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

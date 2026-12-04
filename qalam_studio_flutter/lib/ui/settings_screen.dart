@@ -114,7 +114,7 @@ class SettingsScreen extends StatefulWidget {
     this.isClearingCache = false,
     this.isPro = false,
     required this.onProTap,
-    this.appVersion = '1.0.29+30',
+    this.appVersion = '1.0.30+31',
     required this.onRateTap,
     required this.onShareTap,
     this.onHelpTap,
@@ -196,7 +196,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    _quality = widget.exportDefaults.jpgQuality.toDouble();
+    _quality =
+        widget.exportDefaults.jpgQuality.toDouble().clamp(50, 100);
     _marginGuides = widget.marginGuides;
     _exportDefaults = widget.exportDefaults;
   }
@@ -206,7 +207,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.didUpdateWidget(oldWidget);
     if (widget.exportDefaults != oldWidget.exportDefaults) {
       _exportDefaults = widget.exportDefaults;
-      _quality = widget.exportDefaults.jpgQuality.toDouble();
+      _quality =
+          widget.exportDefaults.jpgQuality.toDouble().clamp(50, 100);
     }
     if (widget.marginGuides != oldWidget.marginGuides) {
       _marginGuides = widget.marginGuides;
@@ -224,8 +226,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Color get _subColor => Theme.of(context).colorScheme.onSurfaceVariant;
 
-  Color get _tintBg =>
-      _isDark ? const Color(0xFF262B36) : const Color(0xFFF3F0E9);
+  Color get _tintBg => Theme.of(context).colorScheme.surfaceContainerHighest;
 
   String _formatBytes(int bytes) {
     if (bytes < 1024) {
@@ -235,6 +236,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return '${(bytes / 1024).toStringAsFixed(1)} KB';
     }
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  Future<void> _confirmClearCache(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Clear cache?'),
+        content: const Text(
+          'Project thumbnails and temporary files will be deleted. '
+          'Your projects are kept.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Clear cache'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) widget.onClearCache();
   }
 
   void _onQualityChanged(double value) {
@@ -406,8 +431,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  onPressed:
-                      widget.isClearingCache ? null : widget.onClearCache,
+                  onPressed: widget.isClearingCache
+                      ? null
+                      : () => _confirmClearCache(context),
                   icon: widget.isClearingCache
                       ? const SizedBox(
                           width: 16,
@@ -549,7 +575,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: AnimatedContainer(
                   duration: QalamixSpring.standard,
                   curve: QalamixSpring.springSnappy,
-                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
                   decoration: BoxDecoration(
                     color:
                         option.value == selected ? _amber : Colors.transparent,

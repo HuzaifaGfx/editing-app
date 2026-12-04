@@ -252,7 +252,12 @@ class FontPickerSheet extends StatefulWidget {
     this.onInstallTap,
     this.applyToAllLabel,
     this.onApplyToAll,
+    this.scrollController,
   });
+
+  /// The DraggableScrollableSheet's controller, so dragging the font
+  /// list resizes the sheet.
+  final ScrollController? scrollController;
 
   final String? initialFamily;
   final ValueChanged<String> onFontSelected;
@@ -297,6 +302,7 @@ class FontPickerSheet extends StatefulWidget {
           onInstallTap: onInstallTap,
           applyToAllLabel: applyToAllLabel,
           onApplyToAll: onApplyToAll,
+          scrollController: scrollController,
         ),
       ),
     );
@@ -307,6 +313,14 @@ class FontPickerSheet extends StatefulWidget {
 }
 
 class _FontPickerSheetState extends State<FontPickerSheet> {
+  final TextEditingController _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
   static const List<String> _categories = <String>[
     'All',
     'Urdu Nastaliq',
@@ -427,9 +441,20 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
             ),
             const SizedBox(height: 12),
             TextField(
+              controller: _searchController,
               decoration: InputDecoration(
                 hintText: 'Search fonts…',
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.clear_rounded, size: 20),
+                        tooltip: 'Clear search',
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() => _query = '');
+                        },
+                      ),
                 contentPadding: const EdgeInsets.symmetric(vertical: 10),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
@@ -439,7 +464,7 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
             ),
             const SizedBox(height: 10),
             SizedBox(
-              height: 34,
+              height: 48,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: _categories.length,
@@ -451,6 +476,10 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
                     label: Text(category),
                     selected: selected,
                     onSelected: (_) => setState(() => _category = category),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
                     selectedColor: _amber.withOpacity(0.2),
                     backgroundColor: colorScheme.surface,
                     side: BorderSide(
@@ -468,9 +497,10 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
             const SizedBox(height: 8),
             Expanded(
               child: ListView(
+                controller: widget.scrollController,
                 children: [
                   if (showSections && favourites.isNotEmpty) ...[
-                    _sectionLabel('★ Favourites'),
+                    _sectionLabel('Favourites'),
                     for (final entry in favourites)
                       _FontRow(
                         entry: entry,
@@ -481,7 +511,7 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
                       ),
                   ],
                   if (showSections && recent.isNotEmpty) ...[
-                    _sectionLabel('🕘 Recent'),
+                    _sectionLabel('Recent'),
                     for (final entry in recent)
                       _FontRow(
                         entry: entry,
@@ -519,7 +549,7 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
                     'Nastaliq-safe: line-height 2.0 fixed — Urdu text never '
                     'clips, and every font previews in its own real face.',
                     style: TextStyle(
-                      fontSize: 10.5,
+                      fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: colorScheme.onSurfaceVariant,
                     ),
@@ -587,7 +617,7 @@ class _FontPickerSheetState extends State<FontPickerSheet> {
                 'on this page.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: FontWeight.w600,
                   color: colorScheme.onSurfaceVariant,
                 ),
@@ -653,9 +683,9 @@ class _FontRow extends StatelessWidget {
                   color: isFavourite ? _amber : colorScheme.onSurfaceVariant,
                   size: 20,
                 ),
-                visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
+                constraints:
+                    const BoxConstraints(minWidth: 44, minHeight: 44),
                 tooltip: isFavourite ? 'Remove from favourites' : 'Favourite',
               ),
               const SizedBox(width: 10),
@@ -673,7 +703,7 @@ class _FontRow extends StatelessWidget {
                     Text(
                       entry.category,
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: colorScheme.onSurfaceVariant,
                       ),

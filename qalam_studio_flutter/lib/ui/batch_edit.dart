@@ -299,7 +299,7 @@ class _BatchEditSheetState extends State<BatchEditSheet> {
               'Applies to:',
               style: TextStyle(
                 fontFamily: 'PlusJakartaSans',
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -375,7 +375,7 @@ class _BatchEditSheetState extends State<BatchEditSheet> {
                             textAlign: TextAlign.center,
                             style: const TextStyle(
                               fontFamily: 'PlusJakartaSans',
-                              fontSize: 9,
+                              fontSize: 12,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
