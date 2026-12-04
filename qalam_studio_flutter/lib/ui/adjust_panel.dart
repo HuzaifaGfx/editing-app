@@ -254,7 +254,7 @@ class _AdjustPanelState extends State<AdjustPanel> {
         Text(
           '▲ 0 — centre is neutral; left is less, right is more',
           style: TextStyle(
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: FontWeight.w600,
             color: colorScheme.onSurfaceVariant,
           ),

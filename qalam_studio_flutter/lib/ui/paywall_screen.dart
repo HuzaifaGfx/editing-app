@@ -17,7 +17,7 @@ const _amber = Color(0xFFF59E0B);
 /// user sees the free version is not being taken away.
 ///
 /// Gentle exit: the ✕ button does NOT close straight away — it opens the
-/// [PaywallExitSheet] ("No worries 🙂 … Go back / Keep free").
+/// [PaywallExitSheet] ("No worries … Go back / Keep free").
 ///
 /// **No real purchase code, and the CTA never pretends to buy.**
 /// Real payments need Play Billing (3 Dec work). Until the coordinator
@@ -156,7 +156,7 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
                               child: Text(
                                 saveBadge,
                                 style: const TextStyle(
-                                  fontSize: 10.5,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w800,
                                   color: Colors.white,
                                 ),
@@ -179,7 +179,7 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
                   Text(
                     sub,
                     style: TextStyle(
-                      fontSize: 11.5,
+                      fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: colorScheme.onSurfaceVariant,
                     ),
@@ -272,7 +272,7 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
             Text(
               'Free forever',
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w800,
                 color: Theme.of(context).brightness == Brightness.dark
                     ? const Color(0xFF4ADE80)
@@ -294,7 +294,7 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
             children: [
               const TextSpan(text: 'Qalamix '),
               TextSpan(
-                text: 'PRO 👑',
+                text: 'PRO',
                 style: TextStyle(color: QalamDesign.accentText(context)),
               ),
             ],
@@ -365,7 +365,7 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
               _timelineRow('0', 'Today — Day 0', 'All PRO features unlock'),
               const SizedBox(height: 8),
               _timelineRow(
-                  '5', 'Day 5', 'A reminder arrives — nothing charged yet'),
+                  '5', 'Day 5', 'Check back before the trial ends'),
               const SizedBox(height: 8),
               _timelineRow(
                 '7',
@@ -436,7 +436,7 @@ class _ProPaywallScreenState extends State<ProPaywallScreen> {
                       ? 'No charge for 7 days • Cancel anytime'
                       : 'No payment is taken — Pro is not for sale yet',
                   style: const TextStyle(
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -479,7 +479,7 @@ class PaywallExitSheet extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             const Text(
-              'No worries 🙂',
+              'No worries',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 6),

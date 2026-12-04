@@ -259,7 +259,7 @@ class _QalamixAuthScreenState extends State<QalamixAuthScreen> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             content: Text(
-                              'Pro is coming on 3 Dec — the plan will be available then.',
+                              'Pro payments open with the Play Store launch — nothing is charged today.',
                             ),
                           ),
                         );

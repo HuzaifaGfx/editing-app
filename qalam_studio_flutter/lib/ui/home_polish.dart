@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'design_system.dart';
 
 const _amber = Color(0xFFF59E0B);
-const _amberDark = Color(0xFFB45309);
 
 /// Home / Projects polish widgets — mockup screens ⑳ and ㉑.
 ///
@@ -389,12 +388,12 @@ class RecentProjectCardV3 extends StatelessWidget {
                             color: _amber.withOpacity(0.16),
                             borderRadius: BorderRadius.circular(999),
                           ),
-                          child: const Text(
+                          child: Text(
                             'Continue →',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
-                              color: _amberDark,
+                              color: QalamDesign.accentText(context),
                             ),
                           ),
                         ),
@@ -445,9 +444,9 @@ class HomeGhostEmptyState extends StatelessWidget {
               color: _amber.withOpacity(0.16),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: const Icon(
+            child: Icon(
               Icons.grid_view_rounded,
-              color: _amberDark,
+              color: QalamDesign.accentText(context),
               size: 24,
             ),
           ),

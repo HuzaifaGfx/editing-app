@@ -50,6 +50,18 @@ const int _kMaxHistoryMessages = 50;
 /// Max tool rounds per user message (stops runaway tool loops).
 const int _kMaxToolRounds = 3;
 
+/// AI Chat lock (Dec 2026): the feature is locked until the next Play
+/// Store update. While true, the Home tile shows as locked and tapping
+/// it (or any other entry) shows [kAiChatLockedMessage] instead of
+/// opening the chat — see the Home tile in `home_screen.dart` and the
+/// guard in `StudioScreen._openAiChat`. No chat code is deleted: flip
+/// this to `false` in the next release to unlock.
+const bool kAiChatLocked = true;
+
+/// Message shown when the user taps the locked AI Chat entry.
+const String kAiChatLockedMessage =
+    'AI Chat will unlock in the next Play Store update.';
+
 /// Follow-up sent after tool results so the model gives its final
 /// reply (the results themselves travel in `history`).
 const String _kToolFollowUp =

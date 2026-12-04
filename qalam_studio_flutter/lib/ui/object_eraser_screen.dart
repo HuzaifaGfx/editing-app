@@ -328,7 +328,7 @@ class _ObjectEraserScreenState extends State<ObjectEraserScreen> {
                       child: const Text(
                         'Paint over the object to remove it',
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 12,
                           fontWeight: FontWeight.w700,
                           color: Colors.white,
                         ),

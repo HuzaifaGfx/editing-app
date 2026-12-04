@@ -501,6 +501,7 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
   final _classCustomController = TextEditingController();
   final _subjectCustomController = TextEditingController();
   final _targetController = TextEditingController();
+  final _customTimeController = TextEditingController();
   final _instructionsController =
       TextEditingController(text: 'Attempt all questions.');
 
@@ -541,6 +542,9 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
       }
       _date = DateTime.fromMillisecondsSinceEpoch(paper.dateMs);
       _timeAllowedMin = paper.timeAllowedMin;
+      if (![30, 60, 90, 120, 180].contains(_timeAllowedMin)) {
+        _customTimeController.text = '$_timeAllowedMin';
+      }
       _targetController.text =
           paper.targetMarks == null ? '' : '${paper.targetMarks}';
       _instructionsController.text = paper.instructions;
@@ -565,6 +569,7 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
     _classCustomController.dispose();
     _subjectCustomController.dispose();
     _targetController.dispose();
+    _customTimeController.dispose();
     _instructionsController.dispose();
     super.dispose();
   }
@@ -631,7 +636,9 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
       return;
     }
     setState(() => _saving = true);
-    final target = int.tryParse(_targetController.text.trim());
+    final rawTarget = int.tryParse(_targetController.text.trim());
+    final target = rawTarget?.clamp(1, 1000);
+    final targetCleared = _targetController.text.trim().isEmpty;
     final now = DateTime.now().millisecondsSinceEpoch;
     if (_isEdit) {
       final paper = widget.paper!;
@@ -645,6 +652,7 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
               .millisecondsSinceEpoch,
           timeAllowedMin: _timeAllowedMin,
           targetMarks: target,
+          clearTargetMarks: targetCleared,
           instructions: _instructionsController.text.trim(),
           showMarksOnPaper: _showMarks,
           showRollNoNameLines: _showRollNo,
@@ -686,10 +694,15 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
   }
 
   Future<void> _pickDate() async {
+    // A paper saved before 2000 would crash the picker (initialDate
+    // before firstDate), so clamp into the picker's range.
+    final initial = _date.isBefore(DateTime(2000))
+        ? DateTime(2000)
+        : (_date.isAfter(DateTime(2035)) ? DateTime(2035) : _date);
     final picked = await showDatePicker(
       context: context,
-      initialDate: _date,
-      firstDate: DateTime(2020),
+      initialDate: initial,
+      firstDate: DateTime(2000),
       lastDate: DateTime(2035),
     );
     if (picked != null) setState(() => _date = picked);
@@ -749,7 +762,10 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
             ),
             items: _classOptions
                 .map(
-                  (c) => DropdownMenuItem(value: c, child: Text('Class $c')),
+                  (c) => DropdownMenuItem(
+                        value: c,
+                        child: Text(c == 'Custom' ? 'Custom' : 'Class $c'),
+                      ),
                 )
                 .toList(),
             onChanged: (v) => setState(() {
@@ -861,8 +877,38 @@ class _PaperSetupScreenState extends State<PaperSetupScreen> {
                   selected: _timeAllowedMin == minutes,
                   onSelected: (_) => setState(() => _timeAllowedMin = minutes),
                 ),
+              ChoiceChip(
+                label: const Text('Custom'),
+                selected:
+                    ![30, 60, 90, 120, 180].contains(_timeAllowedMin),
+                onSelected: (_) {
+                  _customTimeController.text = '$_timeAllowedMin';
+                  setState(() {});
+                },
+              ),
             ],
           ),
+          if (![30, 60, 90, 120, 180].contains(_timeAllowedMin)) ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _customTimeController,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(
+                labelText: 'Custom time (minutes)',
+                hintText: 'e.g. 45',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (v) {
+                final parsed = int.tryParse(v.trim());
+                if (parsed != null) {
+                  setState(
+                    () => _timeAllowedMin = parsed.clamp(5, 600),
+                  );
+                }
+              },
+            ),
+          ],
           const SizedBox(height: 12),
           TextField(
             controller: _instructionsController,

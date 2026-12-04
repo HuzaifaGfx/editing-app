@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/design_project.dart';
 import '../online/qalamix_api.dart';
+import 'ai_chat_screen.dart';
 import 'design_system.dart';
 import 'home_polish.dart';
 import 'motion.dart';
@@ -366,10 +367,10 @@ class QalamixHomeScreen extends StatelessWidget {
           ),
           child: Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.campaign_rounded,
                 size: 20,
-                color: Color(0xFFB45309),
+                color: QalamDesign.accentText(context),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -404,7 +405,7 @@ class QalamixHomeScreen extends StatelessWidget {
     );
   }
 
-  /// Mockup app top bar: logo left; bell + avatar "H" right.
+  /// App top bar: logo left; bell + avatar right.
   /// Phase E: the bell keeps its 36px visual circle but gets a 48px
   /// hit area; the avatar is decorative only (no tap — it used to open
   /// Docs Tools, a mislabelled affordance; Docs has one entry, More
@@ -464,7 +465,7 @@ class QalamixHomeScreen extends StatelessWidget {
     );
   }
 
-  /// Mockup search bar: 42px, radius 14, white bg, 1px #FDE68A border.
+  /// Search bar: 48px, radius 12, theme surface, amber-tinted border.
   /// Search itself lives on the Templates tab, so tapping goes there.
   Widget _buildSearchBar(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -614,11 +615,27 @@ class QalamixHomeScreen extends StatelessWidget {
             index: 3,
             child: SpringScale(
               child: _BentoTile(
-                icon: Icons.chat_rounded,
+                icon: kAiChatLocked
+                    ? Icons.lock_rounded
+                    : Icons.chat_rounded,
                 title: 'AI Chat',
-                subtitle: 'Ask AI • Edit with chat',
+                subtitle: kAiChatLocked
+                    ? 'Locked • Coming in the next update'
+                    : 'Ask AI • Edit with chat',
                 tinted: true,
-                onTap: onAiChat!,
+                onTap: () {
+                  // AI Chat lock: while locked, tapping shows the
+                  // unlock message instead of opening the chat.
+                  if (kAiChatLocked) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(kAiChatLockedMessage),
+                      ),
+                    );
+                    return;
+                  }
+                  onAiChat!();
+                },
               ),
             ),
           ),
