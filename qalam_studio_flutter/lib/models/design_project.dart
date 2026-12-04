@@ -109,6 +109,45 @@ Color parseColorAny(dynamic raw, Color fallback) {
   return fallback;
 }
 
+/// Parses a gradient stop list: ints (ARGB) or hex strings
+/// ('#RRGGBB' / '#AARRGGBB'). Entries that do not parse are skipped,
+/// so one bad stop never drops the whole layer. Anything that is
+/// not a list yields an empty list (no gradient).
+List<Color> _parseColorList(dynamic raw) {
+  if (raw is! List) return <Color>[];
+  final out = <Color>[];
+  for (final item in raw) {
+    if (item is int) {
+      out.add(Color(item));
+    } else if (item is String) {
+      final clean = item.trim().toLowerCase();
+      if (clean == 'transparent') {
+        out.add(const Color(0x00000000));
+      } else if (clean.startsWith('#')) {
+        final hex = clean.substring(1);
+        final validHex = RegExp(r'^[0-9a-f]+$').hasMatch(hex) &&
+            (hex.length == 3 ||
+                hex.length == 4 ||
+                hex.length == 6 ||
+                hex.length == 8);
+        if (validHex) {
+          out.add(parseColorAny(item, const Color(0x00000000)));
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/// Normalises a gradient direction string to one of
+/// 'vertical' | 'horizontal' | 'diagonal'; anything else (or a
+/// missing value) falls back to 'vertical'.
+String _parseGradientDirection(dynamic raw) {
+  final v = raw?.toString().trim().toLowerCase() ?? '';
+  if (v == 'horizontal' || v == 'diagonal') return v;
+  return 'vertical';
+}
+
 BlendMode parseBlendModeAny(dynamic raw) {
   if (raw is int && raw >= 0 && raw < BlendMode.values.length) {
     return BlendMode.values[raw];
@@ -284,6 +323,15 @@ class DesignLayer {
   String shapeKind;
   Color shapeStrokeColor;
   double shapeStrokeWidth;
+  // Round-3 pro poster tools: gradient fill for shape layers
+  // (research §8 #1 — every professional background, gold foil,
+  // glow and scrim is a gradient, never one flat colour). The
+  // server template parser emits exactly these JSON field names.
+  // Empty list = no gradient (solid [textColor] fill as before);
+  // 2+ colours = LinearGradient fill. Direction is one of
+  // 'vertical' | 'horizontal' | 'diagonal'.
+  List<Color> shapeGradientColors;
+  String shapeGradientDirection;
   bool flipX;
   bool flipY;
   FilterSettings filters;
@@ -336,6 +384,8 @@ class DesignLayer {
     this.shapeKind = 'rect',
     this.shapeStrokeColor = const Color(0xFFF59E0B),
     this.shapeStrokeWidth = 0.0,
+    this.shapeGradientColors = const [],
+    this.shapeGradientDirection = 'vertical',
     this.flipX = false,
     this.flipY = false,
     FilterSettings? filters,
@@ -344,6 +394,11 @@ class DesignLayer {
     this.backgroundRemovedPath,
     this.enhancedPath,
   }) : filters = filters ?? FilterSettings();
+
+  /// True when this shape has a gradient fill worth painting
+  /// (2+ stops). A single colour is not a gradient — the solid
+  /// [textColor] fill is used instead.
+  bool get hasShapeGradient => shapeGradientColors.length >= 2;
 
   DesignLayer cloneWithNewId(String newId) => DesignLayer(
         id: newId,
@@ -382,6 +437,8 @@ class DesignLayer {
         shapeKind: shapeKind,
         shapeStrokeColor: shapeStrokeColor,
         shapeStrokeWidth: shapeStrokeWidth,
+        shapeGradientColors: List<Color>.from(shapeGradientColors),
+        shapeGradientDirection: shapeGradientDirection,
         flipX: flipX,
         flipY: flipY,
         filters: filters.copy(),
@@ -428,6 +485,9 @@ class DesignLayer {
         'shapeKind': shapeKind,
         'shapeStrokeColor': shapeStrokeColor.value,
         'shapeStrokeWidth': shapeStrokeWidth,
+        'shapeGradientColors':
+            shapeGradientColors.map((c) => c.value).toList(),
+        'shapeGradientDirection': shapeGradientDirection,
         'flipX': flipX,
         'flipY': flipY,
         'backgroundRemovedPath': backgroundRemovedPath,
@@ -513,6 +573,9 @@ class DesignLayer {
         json['shapeStrokeWidth'] ?? json['strokeWidth'],
         0.0,
       ),
+      shapeGradientColors: _parseColorList(json['shapeGradientColors']),
+      shapeGradientDirection:
+          _parseGradientDirection(json['shapeGradientDirection']),
       flipX: _asBool(json['flipX'], false),
       flipY: _asBool(json['flipY'], false),
       backgroundRemovedPath: json['backgroundRemovedPath']?.toString(),

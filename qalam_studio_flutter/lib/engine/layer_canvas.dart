@@ -257,6 +257,10 @@ class _LayerCanvasState extends State<LayerCanvas> {
         parts.add(layer.shapeStrokeColor.value);
         parts.add(layer.shapeStrokeWidth);
         parts.add(layer.borderRadius);
+        parts.add(layer.shapeGradientDirection);
+        for (final c in layer.shapeGradientColors) {
+          parts.add(c.value);
+        }
       }
     }
     return Object.hashAll(parts);
@@ -1782,7 +1786,41 @@ class _ArtboardPainter extends CustomPainter {
     final w = math.max(2.0, layer.width);
     final h = math.max(2.0, layer.height);
     _buildShapePath(_shapePath, layer.shapeKind, w, h, layer.borderRadius);
-    if (layer.textColor.alpha > 0) {
+    // Reused paint: a gradient run leaves a shader behind — clear it
+    // up front, or a later solid shape would paint with the stale
+    // gradient.
+    _shapeFillPaint.shader = null;
+    if (layer.hasShapeGradient) {
+      // Round-3 pro posters (research §8 #1): gradient fill —
+      // backgrounds, gold foil, glows and scrims are gradients, never
+      // one flat colour. The shader is created against the layer's own
+      // rect in local space (after the translate above), so it tracks
+      // the shape, not the page.
+      final Alignment begin;
+      final Alignment end;
+      if (layer.shapeGradientDirection == 'horizontal') {
+        begin = Alignment.centerLeft;
+        end = Alignment.centerRight;
+      } else if (layer.shapeGradientDirection == 'diagonal') {
+        begin = Alignment.topLeft;
+        end = Alignment.bottomRight;
+      } else {
+        begin = Alignment.topCenter;
+        end = Alignment.bottomCenter;
+      }
+      _shapeFillPaint.shader = LinearGradient(
+        colors: layer.shapeGradientColors,
+        begin: begin,
+        end: end,
+      ).createShader(Rect.fromLTWH(0, 0, w, h));
+      // With a shader the paint colour is ignored; white keeps the
+      // gradient stops exact.
+      _shapeFillPaint.color = const Color(0xFFFFFFFF);
+      _shapeFillPaint.colorFilter = null;
+      _shapeFillPaint.imageFilter = null;
+      _shapeFillPaint.blendMode = BlendMode.srcOver;
+      canvas.drawPath(_shapePath, _shapeFillPaint);
+    } else if (layer.textColor.alpha > 0) {
       _shapeFillPaint.color = layer.textColor;
       _shapeFillPaint.colorFilter = null;
       _shapeFillPaint.imageFilter = null;
